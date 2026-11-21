@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/wa-session/
+data/media/
+data/messages.db
+data/messages.db-wal
+data/messages.db-shm
+data/logs/
+.env
+.env.local

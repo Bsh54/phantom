@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WhatsApp perso</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <header class="side-head">
+        <div class="brand">WhatsApp</div>
+        <div id="status" class="status status-idle" title="connexion">...</div>
+      </header>
+      <div class="search-bar">
+        <input id="search" type="text" placeholder="Chercher un contact ou un groupe..." />
+      </div>
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-filter="all">Tout</button>
+        <button class="tab" data-filter="dm">Contacts</button>
+        <button class="tab" data-filter="group">Groupes</button>
+        <button class="tab" data-filter="community">Communautés</button>
+      </nav>
+      <div id="chat-list" class="chat-list"><!-- rendered by JS --></div>
+    </aside>
+
+    <main id="main">
+      <div id="empty" class="empty">
+        <div class="empty-icon">💬</div>
+        <h2>Aucune conversation ouverte</h2>
+        <p>Sélectionnez un chat à gauche. Si vous n'êtes pas encore connecté, un QR ou un code apparaîtra ici.</p>
+      </div>
+
+      <div id="pair" class="pair hidden">
+        <h2>Lier ce WhatsApp</h2>
+        <p>Ouvrez WhatsApp sur votre téléphone, Appareils liés, puis scannez le code.</p>
+        <div id="qr" class="qr"></div>
+        <div id="code" class="code hidden"></div>
+      </div>
+
+      <section id="chat" class="chat hidden">
+        <header class="chat-head">
+          <div class="chat-head-left">
+            <button id="back" class="icon-btn" aria-label="retour">←</button>
+            <div>
+              <div id="chat-name" class="chat-name"></div>
+              <div id="chat-jid" class="chat-jid"></div>
+            </div>
+          </div>
+          <button id="rename" class="icon-btn" title="Renommer">✎</button>
+        </header>
+        <div id="messages" class="messages"></div>
+        <form id="composer" class="composer">
+          <input id="composer-input" type="text" placeholder="Taper un message..." autocomplete="off" />
+          <button type="submit" class="send-btn" aria-label="envoyer">➤</button>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

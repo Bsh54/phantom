@@ -1,0 +1,28 @@
+{
+  "name": "whatsapp-perso",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal WhatsApp client with stealth mode + hierarchical message log",
+  "scripts": {
+    "patch": "node src/patches/apply.cjs",
+    "postinstall": "node src/patches/apply.cjs",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts"
+  },
+  "dependencies": {
+    "@fastify/static": "^7.0.0",
+    "@fastify/websocket": "^10.0.0",
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "fastify": "^4.28.0",
+    "pino": "^9.0.0",
+    "qrcode": "^1.5.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.5",
+    "tsx": "^4.0.0",
+    "typescript": "^5.4.0"
+  }
+}

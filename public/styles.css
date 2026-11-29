@@ -672,6 +672,10 @@ button .ico, .rail-btn .ico, .icon-btn .ico, .bubble-act .ico { pointer-events: 
   white-space: nowrap;
   margin-top: 2px;
 }
+.chat-head-jid.presence-live {
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
 .chat-head-right { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 
 /* FIX B3: padding messages coherent avec le reste de l'app */

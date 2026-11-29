@@ -82,6 +82,16 @@ function extForMessage(kind: MediaKind, msg: any): string {
   return 'bin';
 }
 
+// Last-known presence state for a chat, as reported by WhatsApp. Values are
+// best-effort: WhatsApp applies a reciprocity rule that may suppress these
+// when our side does not broadcast its own online status (stealth mode).
+export interface PresenceState {
+  jid: string;
+  lastKnownPresence: 'available' | 'unavailable' | 'composing' | 'paused' | 'recording' | null;
+  lastSeen: number | null; // unix seconds, when available
+  updatedAt: number;       // local ms when we received the update
+}
+
 export interface WaEvents {
   onQr?: (qr: string) => void;
   onStatus?: (status: 'connecting' | 'connected' | 'disconnected' | 'logged_out') => void;
@@ -91,6 +101,7 @@ export interface WaEvents {
   onEdit?: (edit: { message_id: string; jid: string; body: string; ts: number }) => void;
   onDelete?: (del: { message_id: string; jid: string; scope: 'everyone' }) => void;
   onHistoryProgress?: (p: { syncType: number; chunk: number; chats: number; messages: number; progress: number | null; isLatest: boolean }) => void;
+  onPresence?: (p: PresenceState) => void;
 }
 
 export class WaClient {
@@ -103,6 +114,8 @@ export class WaClient {
   private pairingPhone?: string;
   private pairingObtained = false;
   private connectionOpen = false;
+  private presenceSubscribed = new Set<string>();
+  private presenceCache = new Map<string, PresenceState>();
 
   async start(events: WaEvents, pairingPhone?: string): Promise<void> {
     this.events = events;
@@ -320,6 +333,27 @@ export class WaClient {
     });
 
     // Group metadata events: subject / members / parent (community) changes.
+    // Presence updates. WhatsApp pushes { id: <chat>, presences: { <jid>: { lastKnownPresence, lastSeen } } }.
+    // Cached per-chat (DM: outer jid). For a group, we flatten to the chat JID too.
+    sock.ev.on('presence.update', (ev: any) => {
+      try {
+        if (!ev || !ev.presences) return;
+        const chatJid = ev.id || Object.keys(ev.presences)[0];
+        for (const [jid, p] of Object.entries<any>(ev.presences)) {
+          const state: PresenceState = {
+            jid,
+            lastKnownPresence: p?.lastKnownPresence ?? null,
+            lastSeen: typeof p?.lastSeen === 'number' ? p.lastSeen : null,
+            updatedAt: Date.now(),
+          };
+          this.presenceCache.set(jid, state);
+          // Alias on the chat JID so the frontend can query by chat.
+          if (chatJid && chatJid !== jid) this.presenceCache.set(chatJid, state);
+          this.events.onPresence?.(state);
+        }
+      } catch { /* ignore malformed */ }
+    });
+
     sock.ev.on('groups.upsert', (groups) => {
       for (const g of groups) {
         upsertGroup(
@@ -796,6 +830,23 @@ export class WaClient {
   // missing group or transient error returns false, never throws.
   // Rich group info for the right-hand panel: subject, description,
   // participants (with admin role), optional invite code (best-effort).
+  // Subscribe to presence updates for a specific JID. Idempotent per session.
+  // Does NOT broadcast our own presence (stealth preserved): we only ask the
+  // server to push us updates, which is a pull operation on WhatsApp.
+  async subscribePresence(jid: string): Promise<void> {
+    if (!this.sock) return;
+    if (this.presenceSubscribed.has(jid)) return;
+    try {
+      await this.sock.presenceSubscribe(jid);
+      this.presenceSubscribed.add(jid);
+    } catch { /* ignore */ }
+  }
+
+  // Last known presence for a chat (null if we never heard back from WA).
+  getPresence(jid: string): PresenceState | null {
+    return this.presenceCache.get(jid) ?? null;
+  }
+
   async getGroupInfo(jid: string): Promise<{
     subject: string | null;
     description: string | null;

@@ -77,7 +77,8 @@ type WsPayload =
   | { type: 'backfill'; phase: 'start' | 'progress' | 'done'; total: number; done: number; jid?: string; requested?: number }
   | { type: 'backfill-snapshot'; snapshot: BackfillSnapshot }
   | { type: 'media-ready'; message_id: string; media_path: string }
-  | { type: 'media-backfill'; done: number; total: number; ok: number; finished?: boolean };
+  | { type: 'media-backfill'; done: number; total: number; ok: number; finished?: boolean }
+  | { type: 'presence'; jid: string; lastKnownPresence: string | null; lastSeen: number | null; updatedAt: number };
 
 const wsClients = new Set<any>();
 function broadcast(payload: WsPayload): void {
@@ -127,6 +128,9 @@ await wa.start({
   },
   onHistoryProgress: (p) => {
     broadcast({ type: 'history', ...p });
+  },
+  onPresence: (p) => {
+    broadcast({ type: 'presence', ...p });
   },
 }, process.env.WA_PAIRING_PHONE);
 
@@ -540,6 +544,20 @@ app.get<{ Params: { jid: string }; Querystring: { kinds?: string; limit?: string
     return rows;
   },
 );
+
+// Presence of a chat (online / lastSeen / typing). Returns the last known state
+// from the cache and triggers a subscription so future updates are pushed via
+// WS as { type: 'presence', jid, lastKnownPresence, lastSeen }. WhatsApp may
+// return nothing due to its reciprocity rule (stealth mode): we expose what we
+// get, honestly.
+app.get<{ Params: { jid: string } }>('/api/chats/:jid/presence', async (req, reply) => {
+  const { jid } = req.params;
+  if (!wa.isConnected()) return reply.code(503).send({ error: 'not connected' });
+  // Fire subscription (non-blocking). The result (if any) will come via WS.
+  wa.subscribePresence(jid).catch(() => {});
+  const cached = wa.getPresence(jid);
+  return cached ?? { jid, lastKnownPresence: null, lastSeen: null, updatedAt: null };
+});
 
 // Rich group info: subject, description, participants with admin role, invite
 // code when accessible. 404 for non-group, 503 when Baileys is not connected.

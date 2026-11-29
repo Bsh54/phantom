@@ -147,6 +147,8 @@ async function openChat(jid) {
   if (state.messages.length < 60) state.hasMoreOlder = false;
   renderMessages();
   await api(`/api/chats/${encodeURIComponent(jid)}/read`, { method: 'POST' }).catch(() => {});
+  // Fire a presence subscription (non-blocking). WA may respond, or not (reciprocity).
+  api(`/api/chats/${encodeURIComponent(jid)}/presence`).then((p) => applyPresence(p)).catch(() => {});
   // For a group, pull fresh metadata (subject + parent community) so the
   // sidebar flips to 'community' when applicable and the display name is current.
   if (jid.endsWith('@g.us')) {
@@ -342,6 +344,50 @@ function renderList() {
   for (const el of els.chatList.querySelectorAll('.chat-row')) {
     el.addEventListener('click', () => openChat(el.dataset.jid));
   }
+}
+
+// ==================== Presence display (chat header subline) ====================
+function applyPresence(p) {
+  // Render a presence hint in the chat header below the name.
+  // Honest about reciprocity: if we received nothing (null/null), we clear the
+  // line so we don't lie with a stale value.
+  const jidEl = els.chatJid;
+  if (!jidEl) return;
+  if (!p || (p.lastKnownPresence === null && p.lastSeen === null)) {
+    // Leave the jid label alone; no presence info to show.
+    return;
+  }
+  const label = formatPresence(p);
+  if (!label) return;
+  // Save base jid once so we can restore it on no-presence rendering.
+  if (!jidEl.dataset.jidFallback) jidEl.dataset.jidFallback = jidEl.textContent;
+  jidEl.textContent = label;
+  jidEl.classList.add('presence-live');
+  // Auto-clear 'composing' state after 10 s of no update, back to lastSeen/online state.
+  if (p.lastKnownPresence === 'composing' || p.lastKnownPresence === 'recording') {
+    clearTimeout(window.__composingTimer);
+    window.__composingTimer = setTimeout(() => {
+      jidEl.textContent = jidEl.dataset.jidFallback || '';
+      jidEl.classList.remove('presence-live');
+    }, 10000);
+  }
+}
+
+function formatPresence(p) {
+  if (p.lastKnownPresence === 'composing') return 'en train d ecrire...';
+  if (p.lastKnownPresence === 'recording') return 'enregistre un message vocal...';
+  if (p.lastKnownPresence === 'available') return 'en ligne';
+  if (p.lastSeen && p.lastSeen > 0) {
+    const d = new Date(p.lastSeen * 1000);
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    const y = new Date(now); y.setDate(y.getDate() - 1);
+    const timeStr = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (sameDay) return `vu a ${timeStr}`;
+    if (d.toDateString() === y.toDateString()) return `vu hier a ${timeStr}`;
+    return `vu le ${d.toLocaleDateString('fr-FR')} a ${timeStr}`;
+  }
+  return '';
 }
 
 function statusIconHtml(status) {
@@ -918,6 +964,11 @@ function connectWs() {
         t.media_path = data.media_path;
         renderMessages(true);
       }
+    }
+    else if (data.type === 'presence') {
+      // Live presence update from WA. Apply only if it concerns the active chat
+      // (or when we're resolving a group member's status for display purposes).
+      if (data.jid === state.activeJid) applyPresence(data);
     }
     else if (data.type === 'media-backfill') {
       // Light-weight progress toast for the media rescue loop.

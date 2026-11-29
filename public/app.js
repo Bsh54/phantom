@@ -454,12 +454,14 @@ function renderMessages(preserveScroll) {
   let lastTs = 0;
   for (let i = 0; i < state.messages.length; i++) {
     const m = state.messages[i];
-    // FIX: skip "ghost" messages (no body, no media, no quote, no deletion, no
-    // reactions). These are system/unsupported WA messages that otherwise show
-    // as empty bubbles with only a participant name + timestamp.
+    // Mark "ghost" messages (no body, no media, no quote, no deletion, no
+    // reactions). These are typically WA protocol messages Baileys could not
+    // decrypt. We DO render them with a discreet "Message non pris en charge"
+    // placeholder, so a chat where every recent message is unsupported does
+    // not look empty.
     const hasReactions = Array.isArray(m.reactions) && m.reactions.length > 0;
     const hasContent = m.body || m.media_kind || m.media_path || m.quoted_id || m.deleted_at || hasReactions;
-    if (!hasContent) continue;
+    if (!hasContent) m._unsupported = true;
     const day = new Date(m.ts).toDateString();
     if (day !== lastDay) {
       items.push({ type: 'sep', ts: m.ts });
@@ -553,7 +555,9 @@ function renderMessages(preserveScroll) {
     const starIndicator = m.starred ? '<span class="starred-ind">★</span>' : '';
     const contentInner = isDeleted
       ? `<div class="caption deleted-msg">\u{1F6AB} Ce message a ete supprime</div>`
-      : `${quotedBlock}${media}${body}`;
+      : (m._unsupported
+          ? `<div class="caption unsupported-msg">⚠️ Message non pris en charge</div>`
+          : `${quotedBlock}${media}${body}`);
     const check = m.from_me && !isDeleted ? statusIconHtml(m.status) : '';
     // Timestamp block: compact (only check icon if grouped-middle), full on last-of-group.
     const timeBlock = isLastOfGroup
@@ -960,17 +964,17 @@ function connectWs() {
       if (m.jid === state.activeJid) {
         const wasAtBottom = isNearBottom();
         state.messages.push(m);
-        // If user is scrolled up, preserve position and increment unread counter badge.
+        // If user is scrolled up, preserve scroll position + show "new" badge
+        // on the scroll-to-bottom button, but STILL mark as read: the chat is
+        // open in front of the user, that counts as seen in WA Web too.
         renderMessages(/*preserveScroll*/ !wasAtBottom);
         if (!wasAtBottom) {
           state.newMessageCount++;
           updateScrollToBottomVisibility();
-        } else {
-          // User is at bottom: mark read + reset their visible unread count.
-          await api(`/api/chats/${encodeURIComponent(m.jid)}/read`, { method: 'POST' }).catch(() => {});
-          const c = state.contacts.find(x => x.jid === m.jid);
-          if (c) { c.unread = 0; renderList(); }
         }
+        api(`/api/chats/${encodeURIComponent(m.jid)}/read`, { method: 'POST' }).catch(() => {});
+        const c = state.contacts.find(x => x.jid === m.jid);
+        if (c) { c.unread = 0; renderList(); }
       }
     }
     else if (data.type === 'reaction') {

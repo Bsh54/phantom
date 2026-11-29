@@ -1,10 +1,12 @@
 import baileys, {
+  Browsers,
   DisconnectReason,
   useMultiFileAuthState,
   downloadMediaMessage,
   type WASocket,
   type UserFacingSocketConfig,
   type WAMessage,
+  type WAMessageKey,
   type AnyMessageContent,
 } from '@whiskeysockets/baileys';
 import type { Boom } from '@hapi/boom';
@@ -12,7 +14,21 @@ import { pino } from 'pino';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { recordMessage, upsertGroup, kindOfJid, type StoredMessage } from './storage.js';
+import {
+  recordMessage,
+  recordReaction,
+  updateMessageBody,
+  markMessageDeleted,
+  storeLidMapping,
+  upsertGroup,
+  upsertContactIdentity,
+  kindOfJid,
+  getMessageById,
+  getRawMessageById,
+  listRecentChatsForGapFill,
+  appendEventLog,
+  type StoredMessage,
+} from './storage.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,11 +43,54 @@ const makeWASocket = ((baileys as unknown as { default?: unknown }).default ?? b
 
 type MediaKind = 'image' | 'audio' | 'video' | 'document' | 'sticker';
 
+// Map the WhatsApp message to a sensible file extension for on-disk storage.
+// Stickers are webp, voice notes are ogg/opus, images are jpg unless the
+// mimetype says otherwise. Documents keep their original filename extension
+// when the server sends one, else fall back to the mimetype suffix.
+function extForMessage(kind: MediaKind, msg: any): string {
+  const guessFromMime = (mime?: string | null): string | null => {
+    if (!mime || typeof mime !== 'string') return null;
+    const slash = mime.indexOf('/');
+    if (slash < 0) return null;
+    let sub = mime.slice(slash + 1).toLowerCase();
+    const semi = sub.indexOf(';');
+    if (semi >= 0) sub = sub.slice(0, semi).trim();
+    if (!sub) return null;
+    const map: Record<string, string> = {
+      jpeg: 'jpg', 'quicktime': 'mov', 'x-matroska': 'mkv',
+      'mpeg': 'mp3', 'ogg': 'ogg', 'webm': 'webm',
+      'x-ms-wmv': 'wmv', 'x-flv': 'flv',
+      'vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+      'vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+      'vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    };
+    return map[sub] ?? sub;
+  };
+  if (kind === 'sticker') return 'webp';
+  if (kind === 'image') return guessFromMime(msg?.imageMessage?.mimetype) ?? 'jpg';
+  if (kind === 'audio') return guessFromMime(msg?.audioMessage?.mimetype) ?? 'ogg';
+  if (kind === 'video') return guessFromMime(msg?.videoMessage?.mimetype) ?? 'mp4';
+  if (kind === 'document') {
+    const d = msg?.documentMessage ?? msg?.documentWithCaptionMessage?.message?.documentMessage;
+    const fileName: string | undefined = d?.fileName;
+    if (fileName) {
+      const dot = fileName.lastIndexOf('.');
+      if (dot > 0) return fileName.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+    }
+    return guessFromMime(d?.mimetype) ?? 'bin';
+  }
+  return 'bin';
+}
+
 export interface WaEvents {
   onQr?: (qr: string) => void;
   onStatus?: (status: 'connecting' | 'connected' | 'disconnected' | 'logged_out') => void;
-  onMessage?: (msg: StoredMessage, pushName?: string) => void;
+  onMessage?: (msg: StoredMessage, pushName?: string, historical?: boolean) => void;
   onPairingCode?: (code: string) => void;
+  onReaction?: (reaction: { message_id: string; participant: string; emoji: string; ts: number; jid: string }) => void;
+  onEdit?: (edit: { message_id: string; jid: string; body: string; ts: number }) => void;
+  onDelete?: (del: { message_id: string; jid: string; scope: 'everyone' }) => void;
+  onHistoryProgress?: (p: { syncType: number; chunk: number; chats: number; messages: number; progress: number | null; isLatest: boolean }) => void;
 }
 
 export class WaClient {
@@ -43,6 +102,7 @@ export class WaClient {
   private stopped = false;
   private pairingPhone?: string;
   private pairingObtained = false;
+  private connectionOpen = false;
 
   async start(events: WaEvents, pairingPhone?: string): Promise<void> {
     this.events = events;
@@ -60,17 +120,60 @@ export class WaClient {
       printQRInTerminal: false,
       qrTimeout: 120_000,
       markOnlineOnConnect: false,
+      // Full-history unlock: macOS Desktop browser is the preset that makes
+      // WhatsApp push the maximum history to a linked device. Chrome default
+      // ships only a light recent slice.
+      browser: Browsers.macOS('Phantom'),
+      syncFullHistory: true,
+      // Explicit callback so Baileys 7.0.0-rc14 does not fall back to
+      // () => false, which would reject every sync type (INITIAL_BOOTSTRAP,
+      // RECENT, ON_DEMAND) and silently break group routing + LID mappings.
+      shouldSyncHistoryMessage: () => true,
+      // Required for retry receipts and poll-vote decryption. We back it with
+      // the SQLite store so even old messages can be re-sent on demand.
+      getMessage: async (key: WAMessageKey) => {
+        if (!key.id) return undefined;
+        const stored = getMessageById(key.id);
+        if (!stored) return undefined;
+        return { conversation: stored.body ?? '' };
+      },
+      generateHighQualityLinkPreview: false,
     });
     this.sock = sock;
 
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (u) => {
-      if (u.qr && this.events.onQr) this.events.onQr(u.qr);
+      if (u.qr) {
+        // The qr event fires in pairing-code mode too: it is the signal the
+        // socket is ready. Use it to trigger requestPairingCode when a phone
+        // is set, instead of a time-based retry loop.
+        if (this.pairingPhone && !sock.authState.creds.registered && !this.pairingObtained) {
+          void (async () => {
+            try {
+              const code = await sock.requestPairingCode(this.pairingPhone!.replace(/[^0-9]/g, ''));
+              this.events.onPairingCode?.(code);
+              this.pairingObtained = true;
+              console.log('[wa] pairing code:', code);
+            } catch (e) {
+              console.warn('[wa] pairing code err:', (e as Error).message);
+            }
+          })();
+        } else if (this.events.onQr) {
+          this.events.onQr(u.qr);
+        }
+      }
       if (u.connection === 'open') {
         this.reconnectTries = 0;
         this.pairingObtained = true;
+        this.connectionOpen = true;
         this.events.onStatus?.('connected');
+        // Gap-fill: after messaging-history.set has had time to flush RECENT
+        // syncs, actively request older history for the chats touched in the
+        // last 7 days. This catches anything WhatsApp did not auto-push.
+        setTimeout(() => {
+          void this.runGapFill().catch((e) => console.warn('[gap-fill] err:', (e as Error).message));
+        }, 15_000);
         // Keep the account offline from WhatsApp's side: no 2nd grey tick ever.
         void sock.sendPresenceUpdate('unavailable').catch(() => {});
         if (this.offlineTimer) clearInterval(this.offlineTimer);
@@ -84,6 +187,7 @@ export class WaClient {
       }
       if (u.connection === 'connecting') this.events.onStatus?.('connecting');
       if (u.connection === 'close') {
+        this.connectionOpen = false;
         if (this.offlineTimer) {
           clearInterval(this.offlineTimer);
           this.offlineTimer = undefined;
@@ -111,25 +215,6 @@ export class WaClient {
       }
     });
 
-    // Pairing by phone number (alternative to QR)
-    if (this.pairingPhone && !sock.authState.creds.registered) {
-      void (async () => {
-        for (let n = 0; n < 10 && !this.pairingObtained && !this.stopped; n++) {
-          await new Promise((r) => setTimeout(r, n === 0 ? 800 : 1500));
-          if (this.sock !== sock) break;
-          try {
-            const code = await sock.requestPairingCode(this.pairingPhone!.replace(/[^0-9]/g, ''));
-            this.events.onPairingCode?.(code);
-            this.pairingObtained = true;
-            console.log('[wa] pairing code:', code);
-            return;
-          } catch (e) {
-            // try again next tick
-          }
-        }
-      })();
-    }
-
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
       if (type !== 'notify' && type !== 'append') return;
       for (const m of messages) {
@@ -141,12 +226,80 @@ export class WaClient {
       }
     });
 
-    sock.ev.on('messaging-history.set', ({ messages, chats }) => {
-      // Capture group subjects / parent JIDs from history sync when available.
-      for (const c of chats ?? []) {
-        if (c.id && c.id.endsWith('@g.us')) {
-          upsertGroup(c.id, c.name ?? null, (c as any).description ?? null, (c as any).parentGroupId ?? null);
+    sock.ev.on('messages.reaction', (reactions) => {
+      for (const r of reactions) {
+        const targetId = r.key?.id;
+        if (!targetId) continue;
+        const participant = r.key?.participant || r.key?.remoteJid || 'me';
+        const emoji = r.reaction?.text ?? '';
+        const ts = Number(r.reaction?.senderTimestampMs ?? Date.now());
+        const jid = r.key?.remoteJid ?? '';
+        try {
+          recordReaction({ message_id: targetId, participant, emoji, ts });
+          appendEventLog({ kind: 'reaction', message_id: targetId, participant, emoji, ts, jid });
+          this.events.onReaction?.({ message_id: targetId, participant, emoji, ts, jid });
+        } catch (e) {
+          console.warn('[wa] reaction err:', (e as Error).message);
         }
+      }
+    });
+
+    sock.ev.on('messages.update', (updates) => {
+      for (const u of updates) {
+        const id = u.key?.id;
+        const jid = u.key?.remoteJid;
+        if (!id || !jid) continue;
+        const proto = (u.update as any)?.message?.protocolMessage;
+        const editedBody =
+          proto?.editedMessage?.conversation ||
+          proto?.editedMessage?.extendedTextMessage?.text;
+        if (editedBody) {
+          const ts = Date.now();
+          try {
+            updateMessageBody(id, editedBody, ts);
+            appendEventLog({ kind: 'edit', message_id: id, jid, body: editedBody, ts });
+            this.events.onEdit?.({ message_id: id, jid, body: editedBody, ts });
+          } catch (e) {
+            console.warn('[wa] edit err:', (e as Error).message);
+          }
+        }
+      }
+    });
+
+    sock.ev.on('messages.delete', (del: any) => {
+      const keys: Array<{ id?: string; remoteJid?: string }> =
+        'keys' in del && Array.isArray(del.keys) ? del.keys : [];
+      for (const k of keys) {
+        if (!k.id || !k.remoteJid) continue;
+        try {
+          markMessageDeleted(k.id, 'everyone', Date.now());
+          appendEventLog({ kind: 'delete', message_id: k.id, jid: k.remoteJid, scope: 'everyone' });
+          this.events.onDelete?.({ message_id: k.id, jid: k.remoteJid, scope: 'everyone' });
+        } catch (e) {
+          console.warn('[wa] delete err:', (e as Error).message);
+        }
+      }
+    });
+
+    let historyChunk = 0;
+    sock.ev.on('messaging-history.set', (ev: any) => {
+      historyChunk += 1;
+      const { messages = [], chats = [], contacts = [], syncType, progress, isLatest } = ev;
+      // Capture group subjects / parent JIDs from history sync when available.
+      for (const c of chats) {
+        if (c.id && c.id.endsWith('@g.us')) {
+          upsertGroup(c.id, c.name ?? null, c.description ?? null, c.parentGroupId ?? null);
+        }
+      }
+      // Capture any identity info pushed with the history (name, notify).
+      for (const c of contacts) {
+        if (!c?.id) continue;
+        upsertContactIdentity(c.id, {
+          name: c.name ?? null,
+          pushName: c.notify ?? null,
+          verifiedName: c.verifiedName ?? null,
+          notify: c.notify ?? null,
+        });
       }
       for (const m of messages) {
         try {
@@ -155,6 +308,15 @@ export class WaClient {
           /* skip */
         }
       }
+      console.log(`[wa] history chunk #${historyChunk}: syncType=${syncType ?? '?'} chats=${chats.length} contacts=${contacts.length} msgs=${messages.length} progress=${progress ?? '?'}% latest=${isLatest ?? false}`);
+      this.events.onHistoryProgress?.({
+        syncType: typeof syncType === 'number' ? syncType : -1,
+        chunk: historyChunk,
+        chats: chats.length,
+        messages: messages.length,
+        progress: typeof progress === 'number' ? progress : null,
+        isLatest: Boolean(isLatest),
+      });
     });
 
     // Group metadata events: subject / members / parent (community) changes.
@@ -179,11 +341,76 @@ export class WaClient {
         );
       }
     });
+
+    // Learn identities as WhatsApp pushes the phonebook/notify names. These
+    // events carry the display name (phonebook) and/or the notify name
+    // (push name) for jids we may only know by @lid or raw number.
+    sock.ev.on('contacts.upsert', (contacts) => {
+      for (const c of contacts as any[]) {
+        if (!c?.id) continue;
+        upsertContactIdentity(c.id, {
+          name: c.name ?? null,
+          pushName: c.notify ?? null,
+          verifiedName: c.verifiedName ?? null,
+          notify: c.notify ?? null,
+        });
+        appendEventLog({ kind: 'contact-upsert', jid: c.id, name: c.name ?? null, notify: c.notify ?? null, verifiedName: c.verifiedName ?? null });
+      }
+    });
+    sock.ev.on('contacts.update', (updates) => {
+      for (const c of updates as any[]) {
+        if (!c?.id) continue;
+        upsertContactIdentity(c.id, {
+          name: c.name ?? null,
+          pushName: c.notify ?? null,
+          verifiedName: c.verifiedName ?? null,
+          notify: c.notify ?? null,
+        });
+        appendEventLog({ kind: 'contact-update', jid: c.id, name: c.name ?? null, notify: c.notify ?? null, verifiedName: c.verifiedName ?? null });
+      }
+    });
   }
 
   private async handleIncoming(sock: WASocket, m: WAMessage, historical: boolean): Promise<void> {
     const remoteJid = m.key.remoteJid ?? '';
     if (!remoteJid || remoteJid === 'status@broadcast') return;
+
+    if (!historical) {
+      const id = m.key.id ?? '?';
+      const from = m.key.fromMe ? 'me' : (m.key.participant ?? remoteJid);
+      let bodyPreview = m.message?.conversation
+        ?? m.message?.extendedTextMessage?.text
+        ?? '';
+      if (!bodyPreview) {
+        if (m.message?.imageMessage) bodyPreview = '[image]';
+        else if (m.message?.videoMessage) bodyPreview = '[video]';
+        else if (m.message?.audioMessage) bodyPreview = '[audio]';
+        else if (m.message?.stickerMessage) bodyPreview = '[sticker]';
+        else if (m.message?.documentMessage) bodyPreview = '[document]';
+        else bodyPreview = '[other]';
+      }
+      bodyPreview = bodyPreview.slice(0, 60);
+      console.log(`[wa] live msg ${id} from ${from} in ${remoteJid}: ${bodyPreview}`);
+    }
+
+    // Learn LID -> PN mappings from message key metadata (Baileys 7.x).
+    // The lid-mapping.update event is broken upstream (Issue #2263), so we
+    // harvest mappings passively from senderPn, participantAlt, remoteJidAlt.
+    const k: any = m.key;
+    if (k.senderPn && typeof k.senderPn === 'string' && k.senderPn.endsWith('@s.whatsapp.net')) {
+      const lidCandidate = k.participant || k.remoteJid;
+      if (lidCandidate && typeof lidCandidate === 'string' && lidCandidate.endsWith('@lid')) {
+        storeLidMapping(lidCandidate, k.senderPn);
+      }
+    }
+    if (k.participant && typeof k.participant === 'string' && k.participant.endsWith('@lid')
+        && k.participantAlt && typeof k.participantAlt === 'string' && k.participantAlt.endsWith('@s.whatsapp.net')) {
+      storeLidMapping(k.participant, k.participantAlt);
+    }
+    if (k.remoteJid && typeof k.remoteJid === 'string' && k.remoteJid.endsWith('@lid')
+        && k.remoteJidAlt && typeof k.remoteJidAlt === 'string' && k.remoteJidAlt.endsWith('@s.whatsapp.net')) {
+      storeLidMapping(k.remoteJid, k.remoteJidAlt);
+    }
     const kind = kindOfJid(remoteJid);
     const msg = m.message ?? {};
     const id = m.key.id ?? '';
@@ -220,19 +447,48 @@ export class WaClient {
       msg.imageMessage?.contextInfo?.stanzaId ??
       null;
 
-    // Download media when fresh (not during history backfill, to save bandwidth).
+    // Always download media when available: live, history sync, and backfill.
+    // Shadrak wants a full archive (no loss when migrating to a server later).
+    // The download is best-effort: a missed one can be retried via the
+    // /api/messages/:id/download-media endpoint without blocking persistence.
     let mediaPath: string | null = null;
-    if (mediaKind && !historical) {
+    if (mediaKind) {
       try {
         const buffer = await downloadMediaMessage(m, 'buffer', {});
-        const ext = mediaKind === 'image' ? 'jpg' : mediaKind === 'audio' ? 'ogg' : mediaKind === 'video' ? 'mp4' : 'bin';
+        const ext = extForMessage(mediaKind, msg);
         const fname = `${id.replace(/[^a-zA-Z0-9]/g, '_')}.${ext}`;
         mediaPath = path.join('media', fname);
         fs.writeFileSync(path.join(MEDIA_DIR, fname), buffer as Buffer);
       } catch (e) {
-        console.warn('[wa] media download failed:', (e as Error).message);
+        if (!historical) {
+          console.warn('[wa] media download failed:', (e as Error).message);
+        }
       }
     }
+
+    // Pull media metadata (mimetype, duration, size) for nicer UI rendering.
+    const mediaMeta = (() => {
+      const node = mediaKind === 'image' ? msg.imageMessage
+        : mediaKind === 'audio' ? msg.audioMessage
+        : mediaKind === 'video' ? msg.videoMessage
+        : mediaKind === 'document' ? doc
+        : mediaKind === 'sticker' ? msg.stickerMessage
+        : null;
+      if (!node) return { mime: null as string | null, duration: null as number | null, size: null as number | null };
+      return {
+        mime: (node as any).mimetype ?? null,
+        duration: (node as any).seconds ? Number((node as any).seconds) : null,
+        size: (node as any).fileLength ? Number((node as any).fileLength) : null,
+      };
+    })();
+
+    // Serialize the proto for on-demand media re-download later. We only keep
+    // the message body (not the key, which is cheap to rebuild) to limit size.
+    const rawMessageJson = m.message ? JSON.stringify(m.message, (_k, v) => {
+      // Buffers / Uint8Arrays become {type:"Buffer",data:[...]} by default,
+      // which is already fine for restore. Dates become ISO strings.
+      return v;
+    }) : null;
 
     const stored = recordMessage({
       id,
@@ -245,35 +501,346 @@ export class WaClient {
       media_kind: mediaKind ?? null,
       media_path: mediaPath,
       quoted_id: quotedId,
-      push_name: m.pushName ?? null,
+      // IMPORTANT: m.pushName is the SENDER's push name. Only propagate it to
+      // the contact row when the sender is the remote party (not us), otherwise
+      // every chat we write into would end up labelled with our own name.
+      push_name: fromMe ? null : (m.pushName ?? null),
       kind,
+      raw_message: rawMessageJson,
+      media_mimetype: mediaMeta.mime,
+      media_duration: mediaMeta.duration,
+      media_size: mediaMeta.size,
     });
-    this.events.onMessage?.(stored, m.pushName ?? undefined);
+    this.events.onMessage?.(stored, m.pushName ?? undefined, historical);
   }
 
-  async sendText(jid: string, text: string): Promise<string | null> {
+  // Re-download the media for a stored message (any id). Reads the raw_message
+  // JSON back, rebuilds a WAMessage minimal enough for downloadMediaMessage,
+  // writes the file to data/media, and returns the relative path on success.
+  async downloadMediaForStoredId(
+    id: string,
+    hints: { jid: string; from_me: number; participant: string | null },
+  ): Promise<string | null> {
+    const raw = getRawMessageById(id);
+    if (!raw) return null;
+    let msg: any;
+    try { msg = JSON.parse(raw); } catch { return null; }
+    const mediaKind: MediaKind | null =
+      msg.imageMessage ? 'image' :
+      msg.audioMessage ? 'audio' :
+      msg.videoMessage ? 'video' :
+      (msg.documentMessage || msg.documentWithCaptionMessage?.message?.documentMessage) ? 'document' :
+      msg.stickerMessage ? 'sticker' : null;
+    if (!mediaKind) return null;
+    const waMsg = {
+      key: {
+        id,
+        remoteJid: hints.jid,
+        fromMe: Boolean(hints.from_me),
+        participant: hints.participant ?? undefined,
+      },
+      message: msg,
+    } as WAMessage;
+    try {
+      const buffer = await downloadMediaMessage(waMsg, 'buffer', {});
+      const ext = extForMessage(mediaKind, msg);
+      const fname = `${id.replace(/[^a-zA-Z0-9]/g, '_')}.${ext}`;
+      const abs = path.join(MEDIA_DIR, fname);
+      fs.writeFileSync(abs, buffer as Buffer);
+      return path.join('media', fname);
+    } catch (e) {
+      console.warn('[wa] re-download failed:', id, (e as Error).message);
+      return null;
+    }
+  }
+
+  async sendText(
+    jid: string,
+    text: string,
+    options?: { quoted?: WAMessage; mentions?: string[] },
+  ): Promise<string | null> {
     if (!this.sock) throw new Error('not connected');
-    const res = await this.sock.sendMessage(jid, { text });
+    const content: AnyMessageContent = { text, mentions: options?.mentions };
+    const res = await this.sock.sendMessage(jid, content, options?.quoted ? { quoted: options.quoted } : undefined);
     return res?.key.id ?? null;
   }
 
-  async sendMedia(jid: string, kind: 'image' | 'video' | 'document', buffer: Buffer, filename?: string, caption?: string): Promise<string | null> {
+  async forwardMessage(jid: string, message: WAMessage): Promise<string | null> {
+    if (!this.sock) throw new Error('not connected');
+    const res = await this.sock.sendMessage(jid, { forward: message });
+    return res?.key.id ?? null;
+  }
+
+  async sendReaction(
+    jid: string,
+    targetKey: { id: string; fromMe: boolean; participant?: string },
+    emoji: string,
+  ): Promise<string | null> {
+    if (!this.sock) throw new Error('not connected');
+    const res = await this.sock.sendMessage(jid, {
+      react: {
+        text: emoji,
+        key: {
+          id: targetKey.id,
+          remoteJid: jid,
+          fromMe: targetKey.fromMe,
+          participant: targetKey.participant,
+        },
+      },
+    });
+    return res?.key.id ?? null;
+  }
+
+  async editMessage(
+    jid: string,
+    targetKey: { id: string; fromMe: boolean; participant?: string },
+    newText: string,
+  ): Promise<string | null> {
+    if (!this.sock) throw new Error('not connected');
+    const res = await this.sock.sendMessage(jid, {
+      text: newText,
+      edit: {
+        id: targetKey.id,
+        remoteJid: jid,
+        fromMe: targetKey.fromMe,
+        participant: targetKey.participant,
+      },
+    } as AnyMessageContent);
+    return res?.key.id ?? null;
+  }
+
+  async deleteForEveryone(
+    jid: string,
+    targetKey: { id: string; fromMe: boolean; participant?: string },
+  ): Promise<string | null> {
+    if (!this.sock) throw new Error('not connected');
+    const res = await this.sock.sendMessage(jid, {
+      delete: {
+        id: targetKey.id,
+        remoteJid: jid,
+        fromMe: targetKey.fromMe,
+        participant: targetKey.participant,
+      },
+    });
+    return res?.key.id ?? null;
+  }
+
+  async deleteForMe(
+    jid: string,
+    targetKey: { id: string; fromMe: boolean },
+    timestampSeconds: number,
+  ): Promise<void> {
+    if (!this.sock) throw new Error('not connected');
+    await this.sock.chatModify(
+      {
+        clear: {
+          messages: [
+            { id: targetKey.id, fromMe: targetKey.fromMe, timestamp: String(timestampSeconds) as any },
+          ],
+        },
+      } as any,
+      jid,
+    );
+  }
+
+  async starMessage(
+    jid: string,
+    targetKey: { id: string; fromMe: boolean },
+    star: boolean,
+  ): Promise<void> {
+    if (!this.sock) throw new Error('not connected');
+    await this.sock.chatModify(
+      { star: { messages: [{ id: targetKey.id, fromMe: targetKey.fromMe }], star } } as any,
+      jid,
+    );
+  }
+
+  async pinMessage(
+    jid: string,
+    targetKey: { id: string; fromMe: boolean; participant?: string },
+    seconds: 86400 | 604800 | 2592000,
+  ): Promise<string | null> {
+    if (!this.sock) throw new Error('not connected');
+    const res = await this.sock.sendMessage(jid, {
+      pin: {
+        id: targetKey.id,
+        remoteJid: jid,
+        fromMe: targetKey.fromMe,
+        participant: targetKey.participant,
+      },
+      type: 1,
+      time: seconds,
+    } as unknown as AnyMessageContent);
+    return res?.key.id ?? null;
+  }
+
+  async unpinMessage(
+    jid: string,
+    targetKey: { id: string; fromMe: boolean; participant?: string },
+  ): Promise<string | null> {
+    if (!this.sock) throw new Error('not connected');
+    const res = await this.sock.sendMessage(jid, {
+      pin: {
+        id: targetKey.id,
+        remoteJid: jid,
+        fromMe: targetKey.fromMe,
+        participant: targetKey.participant,
+      },
+      type: 2,
+    } as unknown as AnyMessageContent);
+    return res?.key.id ?? null;
+  }
+
+  async sendMedia(
+    jid: string,
+    kind: 'image' | 'video' | 'document' | 'audio',
+    buffer: Buffer,
+    filename?: string,
+    caption?: string,
+    mimetype?: string,
+  ): Promise<string | null> {
     if (!this.sock) throw new Error('not connected');
     const msg: AnyMessageContent =
       kind === 'image' ? { image: buffer, caption } :
       kind === 'video' ? { video: buffer, caption } :
-      { document: buffer, fileName: filename ?? 'file', mimetype: 'application/octet-stream', caption };
+      kind === 'audio' ? { audio: buffer, mimetype: mimetype ?? 'audio/ogg; codecs=opus', ptt: true } :
+      { document: buffer, fileName: filename ?? 'file', mimetype: mimetype ?? 'application/octet-stream', caption };
     const res = await this.sock.sendMessage(jid, msg);
     return res?.key.id ?? null;
   }
 
   isConnected(): boolean {
-    return Boolean(this.sock) && Boolean(this.sock?.authState.creds.registered);
+    // Baileys 7.0.0-rc14 can leave creds.registered at false even after a
+    // successful pair + open. Rely on the connection.update event we tracked
+    // ourselves, which flips to true on 'open' and back to false on 'close'.
+    // The sock.user presence is a second, authoritative signal.
+    return Boolean(this.sock) && (this.connectionOpen || Boolean(this.sock?.user));
+  }
+
+  async resolveLid(lid: string): Promise<string | null> {
+    if (!this.sock || !lid.endsWith('@lid')) return null;
+    try {
+      const repo = (this.sock as any).signalRepository;
+      if (!repo?.lidMapping?.getPNForLID) return null;
+      const pn: string | null = await repo.lidMapping.getPNForLID(lid);
+      if (pn && pn.endsWith('@s.whatsapp.net')) {
+        storeLidMapping(lid, pn);
+        return pn;
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.offlineTimer) clearInterval(this.offlineTimer);
     this.sock?.end(undefined);
+  }
+
+  // Wipe the on-disk auth folder so Baileys starts a fresh registration flow
+  // on the next open(). Contents only, so a mounted volume is kept intact.
+  private wipeAuth(): void {
+    if (!fs.existsSync(AUTH_DIR)) return;
+    for (const entry of fs.readdirSync(AUTH_DIR)) {
+      try {
+        fs.rmSync(path.join(AUTH_DIR, entry), { recursive: true, force: true });
+      } catch (e) {
+        console.warn('[wa] wipe entry failed:', entry, (e as Error).message);
+      }
+    }
+    console.log('[wa] auth wiped');
+  }
+
+  // After a reconnect, step through the recently-active chats and ask the
+  // phone for one page of history older than our newest local message. This
+  // is a safety net on top of the automatic messaging-history.set RECENT
+  // sync: if any message was missed during the downtime, it should land
+  // here via the same event. The gap-fill is budget-bounded so it cannot
+  // monopolize the socket on huge accounts.
+  private async runGapFill(): Promise<void> {
+    if (!this.sock || !this.connectionOpen) return;
+    const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const targets = listRecentChatsForGapFill(since, 50);
+    if (targets.length === 0) return;
+    console.log(`[gap-fill] scanning ${targets.length} recently active chats`);
+    appendEventLog({ kind: 'gap-fill-start', targets: targets.length });
+    let fired = 0;
+    for (const t of targets) {
+      if (!this.sock || !this.connectionOpen) break;
+      if (!t.newest_id || !t.newest_ts) continue;
+      try {
+        const sid = await (this.sock as any).fetchMessageHistory(
+          50,
+          {
+            id: t.newest_id,
+            remoteJid: t.jid,
+            fromMe: false,
+          },
+          Math.floor(t.newest_ts / 1000),
+        );
+        if (sid) fired += 1;
+      } catch (e) {
+        // ignore per-chat errors, continue the scan
+      }
+      // light rate limit so we do not look like a scraper
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    console.log(`[gap-fill] fired ${fired} on-demand requests`);
+    appendEventLog({ kind: 'gap-fill-done', fired, targets: targets.length });
+  }
+
+  // Pull fresh group metadata (subject, description, parent community) and
+  // persist it so the sidebar labels communities correctly. Best-effort:
+  // missing group or transient error returns false, never throws.
+  async refreshGroupMetadata(jid: string): Promise<boolean> {
+    if (!this.sock) return false;
+    if (!jid.endsWith('@g.us')) return false;
+    try {
+      const meta = await this.sock.groupMetadata(jid);
+      upsertGroup(
+        jid,
+        meta.subject ?? null,
+        meta.desc ?? null,
+        (meta as any).linkedParent ?? null,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Ask WhatsApp to push 50 messages older than the given key/ts for one chat.
+  // The response arrives via the messaging-history.set event, not here.
+  async fetchOlderHistory(
+    oldestKey: WAMessageKey,
+    oldestTsSeconds: number,
+    count = 50,
+  ): Promise<string | null> {
+    if (!this.sock) throw new Error('not connected');
+    try {
+      const res: unknown = await (this.sock as any).fetchMessageHistory(count, oldestKey, oldestTsSeconds);
+      return typeof res === 'string' ? res : null;
+    } catch (e) {
+      console.warn('[wa] fetchOlderHistory err:', (e as Error).message);
+      return null;
+    }
+  }
+
+  // Force a fresh authentication: close the current socket, wipe auth, and
+  // reopen. If a phone is supplied, the next open() uses pairing-code mode.
+  async relink(phone?: string): Promise<void> {
+    console.log('[wa] relink requested', phone ? `(pairing ${phone})` : '(qr)');
+    this.pairingObtained = false;
+    this.pairingPhone = phone && phone.trim() ? phone.replace(/[^0-9]/g, '') : undefined;
+    this.reconnectTries = 0;
+    try { this.sock?.end(undefined); } catch { /* ignore */ }
+    if (this.offlineTimer) { clearInterval(this.offlineTimer); this.offlineTimer = undefined; }
+    this.sock = undefined;
+    // Give Baileys a tick to flush any in-flight write before we delete files.
+    await new Promise((r) => setTimeout(r, 200));
+    this.wipeAuth();
+    await this.open();
   }
 }

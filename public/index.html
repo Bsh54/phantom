@@ -3,62 +3,167 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>WhatsApp perso</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <title>Phantom</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=20261129-v4" />
 </head>
 <body>
-  <div id="app">
-    <aside id="sidebar">
-      <header class="side-head">
-        <div class="brand">WhatsApp</div>
-        <div id="status" class="status status-idle" title="connexion">...</div>
-      </header>
-      <div class="search-bar">
-        <input id="search" type="text" placeholder="Chercher un contact ou un groupe..." />
+
+<div class="app">
+
+  <!-- ===== RAIL ===== -->
+  <aside class="rail">
+    <div class="rail-top">
+      <div class="brand-tile" title="Phantom">
+        <i data-icon="graphic_eq" data-size="22"></i>
       </div>
-      <nav class="tabs" id="tabs">
-        <button class="tab active" data-filter="all">Tout</button>
+      <nav class="rail-nav" id="rail-nav">
+        <button class="rail-btn active" data-view="chats" title="Discussions">
+          <i data-icon="chat" data-size="22"></i>
+        </button>
+        <button class="rail-btn" data-view="starred" title="Favoris">
+          <i data-icon="star_outline" data-size="22"></i>
+        </button>
+        <button class="rail-btn" data-view="archive" title="Archivees">
+          <i data-icon="archive" data-size="22"></i>
+        </button>
+      </nav>
+    </div>
+    <div class="rail-bottom">
+      <button class="rail-btn" id="btn-shortcuts" title="Raccourcis clavier">
+        <i data-icon="keyboard" data-size="22"></i>
+      </button>
+      <button class="rail-btn" id="btn-settings" title="Parametres">
+        <i data-icon="settings" data-size="22"></i>
+      </button>
+      <div id="me-avatar" class="me-avatar" title="Moi (stealth)">?</div>
+    </div>
+  </aside>
+
+  <!-- ===== SIDEBAR ===== -->
+  <section class="sidebar">
+    <div class="sidebar-header">
+      <div class="brand-wrap">
+        <span class="brand-name">Phantom</span>
+        <span class="brand-pill">stealth</span>
+      </div>
+      <div class="sidebar-actions">
+        <button class="icon-btn" id="btn-new-chat" title="Nouvelle discussion"><i data-icon="edit_square"></i></button>
+        <button class="icon-btn" id="btn-sidebar-menu" title="Menu"><i data-icon="more_vert"></i></button>
+      </div>
+    </div>
+    <div class="sidebar-search">
+      <div class="search-field">
+        <i data-icon="search" data-size="18"></i>
+        <input id="search" type="text" placeholder="Rechercher une conversation..." />
+      </div>
+      <div id="tabs" class="tabs">
+        <button class="tab active" data-filter="all">Tous</button>
         <button class="tab" data-filter="dm">Contacts</button>
         <button class="tab" data-filter="group">Groupes</button>
-        <button class="tab" data-filter="community">Communautés</button>
-      </nav>
-      <div id="chat-list" class="chat-list"><!-- rendered by JS --></div>
-    </aside>
-
-    <main id="main">
-      <div id="empty" class="empty">
-        <div class="empty-icon">💬</div>
-        <h2>Aucune conversation ouverte</h2>
-        <p>Sélectionnez un chat à gauche. Si vous n'êtes pas encore connecté, un QR ou un code apparaîtra ici.</p>
+        <button class="tab" data-filter="community">Communautes</button>
       </div>
+    </div>
+    <div id="chat-list" class="chat-list"></div>
+  </section>
 
-      <div id="pair" class="pair hidden">
-        <h2>Lier ce WhatsApp</h2>
-        <p>Ouvrez WhatsApp sur votre téléphone, Appareils liés, puis scannez le code.</p>
-        <div id="qr" class="qr"></div>
-        <div id="code" class="code hidden"></div>
+  <!-- ===== MAIN ===== -->
+  <main id="main" class="main">
+
+    <div id="empty" class="empty">
+      <div class="empty-icon">
+        <i data-icon="forum" data-size="72"></i>
       </div>
+      <h2>Selectionnez une conversation</h2>
+      <p>Tes messages sont stockes en local. Ton correspondant ne voit ni les deux cocheres ni ton statut en ligne.</p>
+      <div class="empty-actions">
+        <button id="btn-backfill" class="btn-primary" type="button" title="Demande a WhatsApp de pousser l'historique le plus ancien dispo pour chaque chat">Rapatrier tout l'historique</button>
+        <div id="backfill-bar" class="backfill-bar hidden">
+          <div class="backfill-track"><div id="backfill-fill" class="backfill-fill"></div></div>
+          <div id="backfill-text" class="backfill-text">Preparation...</div>
+        </div>
+        <div class="empty-hint">Rapatrier interroge WhatsApp page par page (50 messages, ~1s entre deux). Le telephone decide combien pousser (il y a un plafond). Les messages anciens apparaissent dans chaque chat au fur et a mesure.</div>
+      </div>
+    </div>
 
-      <section id="chat" class="chat hidden">
-        <header class="chat-head">
-          <div class="chat-head-left">
-            <button id="back" class="icon-btn" aria-label="retour">←</button>
-            <div>
-              <div id="chat-name" class="chat-name"></div>
-              <div id="chat-jid" class="chat-jid"></div>
-            </div>
+    <div id="pair" class="pair hidden">
+      <h2>Lier Phantom a ton compte</h2>
+      <p>Ouvre WhatsApp sur ton telephone, Appareils lies, puis scanne le code.</p>
+      <div id="qr" class="qr-wrap"></div>
+      <div id="code" class="pair-code hidden"></div>
+      <div class="pair-actions">
+        <button id="btn-relink-qr" class="btn-primary" type="button">Re-lier (QR)</button>
+        <div class="pair-sep">ou</div>
+        <div class="pair-phone">
+          <input id="pair-phone" type="tel" inputmode="numeric" placeholder="229 97 42 65 40 (digits + indicatif)" autocomplete="off" />
+          <button id="btn-relink-phone" class="btn-ghost" type="button">Code par numero</button>
+        </div>
+        <div id="pair-hint" class="pair-hint">Si tu etais deja lie, re-lier efface la session locale et redemande un QR.</div>
+      </div>
+    </div>
+
+    <section id="chat" class="chat hidden">
+      <header class="chat-head">
+        <div class="chat-head-left">
+          <button id="back" class="icon-btn mobile-only" aria-label="retour"><i data-icon="arrow_back"></i></button>
+          <div id="chat-avatar" class="chat-head-avatar"></div>
+          <div class="chat-head-text">
+            <div id="chat-name" class="chat-head-name"></div>
+            <div id="chat-jid" class="chat-head-jid"></div>
           </div>
-          <button id="rename" class="icon-btn" title="Renommer">✎</button>
-        </header>
-        <div id="messages" class="messages"></div>
-        <form id="composer" class="composer">
-          <input id="composer-input" type="text" placeholder="Taper un message..." autocomplete="off" />
-          <button type="submit" class="send-btn" aria-label="envoyer">➤</button>
-        </form>
-      </section>
-    </main>
-  </div>
+        </div>
+        <div class="chat-head-right">
+          <button id="fetch-older" class="icon-btn" title="Charger plus d'historique depuis WhatsApp"><i data-icon="archive"></i></button>
+          <button id="search-in-chat" class="icon-btn" title="Rechercher dans la discussion"><i data-icon="search"></i></button>
+          <button id="rename" class="icon-btn" title="Renommer le contact"><i data-icon="edit"></i></button>
+          <button id="chat-menu" class="icon-btn" title="Plus"><i data-icon="more_vert"></i></button>
+        </div>
+      </header>
 
-  <script src="/app.js"></script>
+      <div id="messages" class="messages"></div>
+
+      <div id="reply-bar" class="reply-bar hidden"></div>
+
+      <footer class="composer-bar">
+        <button class="icon-btn" id="btn-emoji" title="Emoji"><i data-icon="sentiment_satisfied"></i></button>
+        <button class="icon-btn" id="btn-attach" title="Pieces jointes"><i data-icon="attach_file"></i></button>
+        <form id="composer" class="composer-form">
+          <div class="composer-input-wrap">
+            <input id="composer-input" type="text" placeholder="Saisissez un message...   (*gras*  _italique_  ~barre~  ```mono```)" autocomplete="off" />
+          </div>
+          <button type="submit" style="display:none;">envoyer</button>
+        </form>
+        <button class="send-btn" id="btn-send" title="Envoyer" type="button">
+          <i data-icon="send"></i>
+        </button>
+      </footer>
+    </section>
+  </main>
+</div>
+
+<!-- Forward modal -->
+<div id="forward-modal" class="modal hidden">
+  <div class="modal-box">
+    <header class="modal-head">
+      <h3>Transferer a...</h3>
+      <button id="forward-close" class="icon-btn" aria-label="fermer"><i data-icon="close"></i></button>
+    </header>
+    <div id="forward-list" class="forward-list"></div>
+    <footer class="modal-foot">
+      <button id="forward-cancel" class="btn-ghost">Annuler</button>
+      <button id="forward-confirm" class="btn-primary">Transferer</button>
+    </footer>
+  </div>
+</div>
+
+<!-- Floating stealth pill -->
+<div id="status-pill" class="status-pill hidden">
+  <span id="status-dot" class="status-dot"></span>
+  <span id="status-text" class="status-text">Stealth</span>
+</div>
+
+<script src="/icons.js?v=20261129-v3"></script>
+<script src="/app.js?v=20261129-v4"></script>
 </body>
 </html>

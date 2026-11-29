@@ -956,16 +956,24 @@ function doSend() {
   sendMessage(text);
 }
 els.composer.addEventListener('submit', (e) => { e.preventDefault(); doSend(); });
-els.btnSend.addEventListener('click', (e) => { e.preventDefault(); doSend(); });
+els.btnSend.addEventListener('click', (e) => {
+  e.preventDefault();
+  if (els.btnSend.dataset.mode === 'mic') startVoiceRecording();
+  else doSend();
+});
 els.composerInput.addEventListener('input', () => {
   els.btnSend.classList.toggle('has-text', els.composerInput.value.trim().length > 0);
   const useMic = els.composerInput.value.trim().length === 0;
-  const sendIcon = els.btnSend.querySelector('.ico');
-  if (sendIcon && useMic !== (els.btnSend.dataset.mode === 'mic')) {
+  if (useMic !== (els.btnSend.dataset.mode === 'mic')) {
     els.btnSend.dataset.mode = useMic ? 'mic' : 'send';
-    els.btnSend.innerHTML = window.icon ? window.icon(useMic ? 'mic' : 'send', 22) : sendIcon.outerHTML;
+    els.btnSend.innerHTML = window.icon ? window.icon(useMic ? 'mic' : 'send', 22) : '';
   }
+  // Mentions autocomplete lookup + formatting toolbar refresh on any input.
+  updateMentionsAutocomplete();
 });
+// First paint: show mic icon since composer starts empty
+els.btnSend.dataset.mode = 'mic';
+els.btnSend.innerHTML = window.icon ? window.icon('mic', 22) : '';
 
 els.search.addEventListener('input', () => { state.filter = els.search.value; renderList(); });
 
@@ -1099,8 +1107,6 @@ const SOON_BUTTONS = [
   ['btn-sidebar-menu', 'Menu laterale'],
   ['search-in-chat', 'Recherche dans la discussion'],
   ['chat-menu', 'Menu de la discussion'],
-  ['btn-emoji', 'Selecteur d emoji'],
-  ['btn-attach', 'Pieces jointes'],
 ];
 for (const [id, label] of SOON_BUTTONS) {
   const el = document.getElementById(id);
@@ -1110,9 +1116,541 @@ for (const [id, label] of SOON_BUTTONS) {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!document.getElementById('forward-modal').classList.contains('hidden')) closeForwardModal();
+    else if (!document.getElementById('emoji-picker')?.classList.contains('hidden')) closeEmojiPicker();
+    else if (!document.getElementById('attach-menu')?.classList.contains('hidden')) closeAttachMenu();
     else if (state.replyTo) clearReply();
   }
 });
+
+// ==================== Emoji picker ====================
+const EMOJI_GROUPS = [
+  { key: 'recent', label: 'Recents', icon: 'schedule', emojis: [] },
+  { key: 'smileys', label: 'Smileys', icon: 'sentiment_satisfied', emojis: ['\u{1F600}','\u{1F603}','\u{1F604}','\u{1F601}','\u{1F606}','\u{1F605}','\u{1F923}','\u{1F602}','\u{1F642}','\u{1F643}','\u{1F609}','\u{1F60A}','\u{1F607}','\u{1F970}','\u{1F60D}','\u{1F929}','\u{1F618}','\u{1F617}','\u{1F619}','\u{1F61A}','\u{1F972}','\u{1F60B}','\u{1F61B}','\u{1F61C}','\u{1F92A}','\u{1F61D}','\u{1F911}','\u{1F917}','\u{1F92D}','\u{1F92B}','\u{1F914}','\u{1F910}','\u{1F928}','\u{1F610}','\u{1F611}','\u{1F636}','\u{1F60F}','\u{1F612}','\u{1F644}','\u{1F62C}','\u{1F925}','\u{1F60C}','\u{1F614}','\u{1F62A}','\u{1F924}','\u{1F634}','\u{1F637}','\u{1F912}','\u{1F915}','\u{1F922}','\u{1F92E}','\u{1F927}','\u{1F975}','\u{1F976}','\u{1F974}','\u{1F635}','\u{1F92F}','\u{1F920}','\u{1F973}','\u{1F60E}','\u{1F913}','\u{1F9D0}','\u{1F615}','\u{1F61F}','\u{1F641}','\u{2639}\u{FE0F}','\u{1F62E}','\u{1F62F}','\u{1F632}','\u{1F633}','\u{1F97A}','\u{1F626}','\u{1F627}','\u{1F628}','\u{1F630}','\u{1F625}','\u{1F622}','\u{1F62D}','\u{1F631}','\u{1F616}','\u{1F623}','\u{1F61E}','\u{1F613}','\u{1F629}','\u{1F62B}','\u{1F971}','\u{1F624}','\u{1F621}','\u{1F620}','\u{1F92C}','\u{1F608}','\u{1F47F}','\u{1F480}','\u{1F4A9}','\u{1F921}','\u{1F47B}','\u{1F47D}','\u{1F916}'] },
+  { key: 'hands', label: 'Gestes', icon: 'thumb_up', emojis: ['\u{1F44B}','\u{1F91A}','\u{1F590}\u{FE0F}','\u{270B}','\u{1F596}','\u{1F44C}','\u{1F90C}','\u{1F90F}','\u{270C}\u{FE0F}','\u{1F91E}','\u{1F91F}','\u{1F918}','\u{1F919}','\u{1F448}','\u{1F449}','\u{1F446}','\u{1F595}','\u{1F447}','\u{261D}\u{FE0F}','\u{1F44D}','\u{1F44E}','\u{270A}','\u{1F44A}','\u{1F91B}','\u{1F91C}','\u{1F44F}','\u{1F64C}','\u{1F450}','\u{1F932}','\u{1F91D}','\u{1F64F}','\u{270D}\u{FE0F}','\u{1F485}','\u{1F4AA}'] },
+  { key: 'hearts', label: 'Coeur', icon: 'favorite', emojis: ['\u{2764}\u{FE0F}','\u{1F9E1}','\u{1F49B}','\u{1F49A}','\u{1F499}','\u{1F49C}','\u{1F5A4}','\u{1F90D}','\u{1F90E}','\u{1F494}','\u{2763}\u{FE0F}','\u{1F495}','\u{1F49E}','\u{1F493}','\u{1F497}','\u{1F496}','\u{1F498}','\u{1F49D}','\u{1F49F}'] },
+  { key: 'animals', label: 'Animaux', icon: 'pets', emojis: ['\u{1F436}','\u{1F431}','\u{1F42D}','\u{1F439}','\u{1F430}','\u{1F98A}','\u{1F43B}','\u{1F43C}','\u{1F428}','\u{1F42F}','\u{1F981}','\u{1F42E}','\u{1F437}','\u{1F438}','\u{1F435}','\u{1F648}','\u{1F649}','\u{1F64A}','\u{1F414}','\u{1F427}','\u{1F426}','\u{1F424}','\u{1F423}','\u{1F425}','\u{1F986}','\u{1F985}','\u{1F989}','\u{1F987}','\u{1F43A}','\u{1F417}','\u{1F434}','\u{1F984}','\u{1F41D}','\u{1F41B}','\u{1F98B}','\u{1F40C}','\u{1F41E}','\u{1F41C}','\u{1F577}\u{FE0F}','\u{1F422}','\u{1F40D}','\u{1F98E}','\u{1F996}','\u{1F995}','\u{1F419}','\u{1F991}','\u{1F990}','\u{1F99E}','\u{1F980}','\u{1F41F}','\u{1F42C}','\u{1F433}','\u{1F40B}','\u{1F988}','\u{1F40A}','\u{1F405}','\u{1F406}','\u{1F993}','\u{1F98D}','\u{1F9A7}','\u{1F418}','\u{1F99B}','\u{1F992}','\u{1F42A}','\u{1F42B}','\u{1F413}','\u{1F99A}','\u{1F99C}','\u{1F54A}\u{FE0F}','\u{1F407}','\u{1F43F}\u{FE0F}','\u{1F994}'] },
+  { key: 'food', label: 'Nourriture', icon: 'restaurant', emojis: ['\u{1F34F}','\u{1F34E}','\u{1F350}','\u{1F34A}','\u{1F34B}','\u{1F34C}','\u{1F349}','\u{1F347}','\u{1F353}','\u{1F348}','\u{1F352}','\u{1F351}','\u{1F96D}','\u{1F34D}','\u{1F965}','\u{1F95D}','\u{1F345}','\u{1F346}','\u{1F951}','\u{1F966}','\u{1F96C}','\u{1F952}','\u{1F336}\u{FE0F}','\u{1F33D}','\u{1F955}','\u{1F954}','\u{1F360}','\u{1F950}','\u{1F96F}','\u{1F35E}','\u{1F956}','\u{1F968}','\u{1F9C0}','\u{1F95A}','\u{1F373}','\u{1F95E}','\u{1F953}','\u{1F969}','\u{1F357}','\u{1F356}','\u{1F32D}','\u{1F354}','\u{1F35F}','\u{1F355}','\u{1F96A}','\u{1F959}','\u{1F32E}','\u{1F32F}','\u{1F957}','\u{1F958}','\u{1F35D}','\u{1F35C}','\u{1F372}','\u{1F35B}','\u{1F363}','\u{1F371}','\u{1F95F}','\u{1F364}','\u{1F359}','\u{1F35A}','\u{1F358}','\u{1F365}','\u{1F960}','\u{1F362}','\u{1F361}','\u{1F367}','\u{1F368}','\u{1F366}','\u{1F967}','\u{1F370}','\u{1F382}','\u{1F36E}','\u{1F36D}','\u{1F36C}','\u{1F36B}','\u{1F37F}','\u{1F369}','\u{1F36A}','\u{1F330}','\u{1F95C}','\u{1F36F}','\u{2615}','\u{1F375}','\u{1F37C}','\u{1F964}','\u{1F9C3}','\u{1F9C9}','\u{1F9CB}','\u{1F37A}','\u{1F37B}','\u{1F942}','\u{1F377}','\u{1F943}','\u{1F378}','\u{1F379}','\u{1F37E}','\u{1F376}'] },
+  { key: 'activity', label: 'Activites', icon: 'sports_soccer', emojis: ['\u{26BD}','\u{1F3C0}','\u{1F3C8}','\u{26BE}','\u{1F94E}','\u{1F3BE}','\u{1F3D0}','\u{1F3C9}','\u{1F94F}','\u{1F3B1}','\u{1FA80}','\u{1F3D3}','\u{1F3F8}','\u{1F3D2}','\u{1F3D1}','\u{1F94D}','\u{1F3CF}','\u{1FA83}','\u{1F945}','\u{26F3}','\u{1FA81}','\u{1F3F9}','\u{1F3A3}','\u{1F93F}','\u{1F94A}','\u{1F94B}','\u{1F3BD}','\u{1F6F9}','\u{1F6FC}','\u{1F6F7}','\u{26F8}\u{FE0F}','\u{1F94C}','\u{1F3BF}','\u{26F7}\u{FE0F}','\u{1F3C2}','\u{1FA82}','\u{1F3C6}','\u{1F947}','\u{1F948}','\u{1F949}','\u{1F3C5}','\u{1F396}\u{FE0F}','\u{1F3F5}\u{FE0F}','\u{1F397}\u{FE0F}','\u{1F3AB}','\u{1F39F}\u{FE0F}','\u{1F3AA}','\u{1F3AD}','\u{1FA70}','\u{1F3A8}','\u{1F3AC}','\u{1F3A4}','\u{1F3A7}','\u{1F3BC}','\u{1F3B9}','\u{1F941}','\u{1FA98}','\u{1F3B7}','\u{1F3BA}','\u{1FA97}','\u{1F3B8}','\u{1FA95}','\u{1F3BB}','\u{1F3B2}','\u{265F}\u{FE0F}','\u{1F3AF}','\u{1F3B3}','\u{1F3AE}','\u{1F3B0}','\u{1F9E9}'] },
+  { key: 'symbols', label: 'Symboles', icon: 'info', emojis: ['\u{2764}\u{FE0F}','\u{1F49C}','\u{1F49B}','\u{1F499}','\u{1F49A}','\u{1F5A4}','\u{1F90D}','\u{1F90E}','\u{1F494}','\u{2763}\u{FE0F}','\u{1F4AF}','\u{1F4A5}','\u{1F4AB}','\u{1F4A6}','\u{1F4A8}','\u{1F573}\u{FE0F}','\u{1F4A3}','\u{1F4AC}','\u{1F5EF}\u{FE0F}','\u{1F4AD}','\u{1F4A4}','\u{2795}','\u{2796}','\u{2797}','\u{2716}\u{FE0F}','\u{2122}\u{FE0F}','\u{00AE}','\u{00A9}','\u{2705}','\u{274C}','\u{2B55}','\u{26D4}','\u{1F6AB}','\u{2B07}\u{FE0F}','\u{2B06}\u{FE0F}','\u{2B05}\u{FE0F}','\u{27A1}\u{FE0F}','\u{21A9}\u{FE0F}','\u{21AA}\u{FE0F}','\u{2934}\u{FE0F}','\u{2935}\u{FE0F}','\u{1F504}','\u{1F503}','\u{1F501}','\u{1F502}','\u{1F500}','\u{25B6}\u{FE0F}','\u{23F8}\u{FE0F}','\u{23F9}\u{FE0F}','\u{23FA}\u{FE0F}','\u{23ED}\u{FE0F}','\u{23EE}\u{FE0F}','\u{23EB}','\u{23EC}','\u{1F3B5}','\u{1F3B6}','\u{2728}','\u{1F31F}','\u{2B50}','\u{1F525}','\u{1F4A7}','\u{2600}\u{FE0F}','\u{2601}\u{FE0F}','\u{26C5}','\u{26C8}\u{FE0F}','\u{1F324}\u{FE0F}','\u{1F325}\u{FE0F}','\u{1F326}\u{FE0F}','\u{1F327}\u{FE0F}','\u{1F328}\u{FE0F}','\u{1F329}\u{FE0F}','\u{1F32A}\u{FE0F}','\u{1F32B}\u{FE0F}','\u{1F32C}\u{FE0F}','\u{1F300}','\u{1F308}','\u{1F302}','\u{2602}\u{FE0F}','\u{2614}','\u{26A1}','\u{2744}\u{FE0F}','\u{2603}\u{FE0F}','\u{26C4}','\u{1F31D}','\u{1F31E}','\u{1F311}','\u{1F312}','\u{1F313}','\u{1F314}','\u{1F315}','\u{1F316}','\u{1F317}','\u{1F318}','\u{1F31A}','\u{1F31B}','\u{1F31C}'] },
+];
+const RECENT_KEY = 'phantom.emoji.recent';
+function loadRecentEmojis() {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
+}
+function saveRecentEmoji(emoji) {
+  const list = loadRecentEmojis().filter((e) => e !== emoji);
+  list.unshift(emoji);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 32)));
+}
+
+function ensureEmojiPicker() {
+  let picker = document.getElementById('emoji-picker');
+  if (picker) return picker;
+  picker = document.createElement('div');
+  picker.id = 'emoji-picker';
+  picker.className = 'emoji-picker hidden';
+  picker.innerHTML = `
+    <div class="emoji-tabs" id="emoji-tabs"></div>
+    <div class="emoji-grid" id="emoji-grid"></div>
+    <div class="emoji-footer">
+      <span class="emoji-hint">Clic pour inserer</span>
+    </div>
+  `;
+  document.body.appendChild(picker);
+  return picker;
+}
+
+function renderEmojiGrid(groupKey) {
+  const grid = document.getElementById('emoji-grid');
+  const group = EMOJI_GROUPS.find((g) => g.key === groupKey);
+  if (!group) return;
+  let emojis = group.emojis;
+  if (group.key === 'recent') {
+    emojis = loadRecentEmojis();
+    if (emojis.length === 0) {
+      grid.innerHTML = '<div class="emoji-empty">Aucun emoji recent</div>';
+      return;
+    }
+  }
+  grid.innerHTML = emojis.map((e) => `<button class="emoji-btn" data-emoji="${e}" type="button">${e}</button>`).join('');
+}
+
+function openEmojiPicker() {
+  const picker = ensureEmojiPicker();
+  const tabs = document.getElementById('emoji-tabs');
+  if (!tabs.children.length) {
+    tabs.innerHTML = EMOJI_GROUPS.map((g, i) => `<button class="emoji-tab${i === 1 ? ' active' : ''}" data-group="${g.key}" title="${g.label}">${g.key === 'recent' ? '\u{1F550}' : (g.emojis[0] || '\u{1F600}')}</button>`).join('');
+    tabs.addEventListener('click', (e) => {
+      const b = e.target.closest('.emoji-tab');
+      if (!b) return;
+      for (const t of tabs.querySelectorAll('.emoji-tab')) t.classList.remove('active');
+      b.classList.add('active');
+      renderEmojiGrid(b.dataset.group);
+    });
+    document.getElementById('emoji-grid').addEventListener('click', (e) => {
+      const b = e.target.closest('.emoji-btn');
+      if (!b) return;
+      const emoji = b.dataset.emoji;
+      insertAtCaret(els.composerInput, emoji);
+      saveRecentEmoji(emoji);
+      // DO NOT close automatically; WA keeps it open for multi-insert.
+    });
+  }
+  renderEmojiGrid('smileys');
+  picker.classList.remove('hidden');
+  positionNear(picker, document.getElementById('btn-emoji'));
+}
+
+function closeEmojiPicker() {
+  const p = document.getElementById('emoji-picker');
+  if (p) p.classList.add('hidden');
+}
+
+function insertAtCaret(input, text) {
+  const s = input.selectionStart ?? input.value.length;
+  const e = input.selectionEnd ?? input.value.length;
+  input.value = input.value.slice(0, s) + text + input.value.slice(e);
+  const pos = s + text.length;
+  input.selectionStart = input.selectionEnd = pos;
+  input.focus();
+  input.dispatchEvent(new Event('input'));
+}
+
+function positionNear(popover, anchor) {
+  const r = anchor.getBoundingClientRect();
+  const w = popover.offsetWidth || 360;
+  const h = popover.offsetHeight || 420;
+  let left = r.left;
+  let top = r.top - h - 8;
+  if (top < 8) top = r.bottom + 8;
+  if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
+  popover.style.left = left + 'px';
+  popover.style.top = top + 'px';
+}
+
+// Close popovers on outside click
+document.addEventListener('click', (e) => {
+  const picker = document.getElementById('emoji-picker');
+  const emojiBtn = document.getElementById('btn-emoji');
+  if (picker && !picker.classList.contains('hidden') && !picker.contains(e.target) && !emojiBtn.contains(e.target)) {
+    closeEmojiPicker();
+  }
+  const menu = document.getElementById('attach-menu');
+  const attachBtn = document.getElementById('btn-attach');
+  if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target) && !attachBtn.contains(e.target)) {
+    closeAttachMenu();
+  }
+});
+
+document.getElementById('btn-emoji')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const p = document.getElementById('emoji-picker');
+  if (p && !p.classList.contains('hidden')) closeEmojiPicker();
+  else openEmojiPicker();
+});
+
+// ==================== Attachment menu + upload ====================
+const ATTACH_ITEMS = [
+  { key: 'image', label: 'Photos et videos', icon: 'image', accept: 'image/*,video/*' },
+  { key: 'document', label: 'Document', icon: 'description', accept: '*/*' },
+  { key: 'audio', label: 'Audio', icon: 'graphic_eq', accept: 'audio/*' },
+];
+
+function ensureAttachMenu() {
+  let menu = document.getElementById('attach-menu');
+  if (menu) return menu;
+  menu = document.createElement('div');
+  menu.id = 'attach-menu';
+  menu.className = 'attach-menu hidden';
+  menu.innerHTML = ATTACH_ITEMS.map((a) => `
+    <button class="attach-item" data-kind="${a.key}" data-accept="${a.accept}" type="button">
+      <span class="attach-item-icon"><i data-icon="${a.icon}" data-size="20"></i></span>
+      <span class="attach-item-label">${a.label}</span>
+    </button>
+  `).join('');
+  document.body.appendChild(menu);
+  if (window.hydrateIcons) window.hydrateIcons(menu);
+  menu.addEventListener('click', (e) => {
+    const b = e.target.closest('.attach-item');
+    if (!b) return;
+    pickAndSend(b.dataset.kind, b.dataset.accept);
+    closeAttachMenu();
+  });
+  return menu;
+}
+
+function openAttachMenu() {
+  const menu = ensureAttachMenu();
+  menu.classList.remove('hidden');
+  positionNear(menu, document.getElementById('btn-attach'));
+}
+
+function closeAttachMenu() {
+  const m = document.getElementById('attach-menu');
+  if (m) m.classList.add('hidden');
+}
+
+document.getElementById('btn-attach')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const m = document.getElementById('attach-menu');
+  if (m && !m.classList.contains('hidden')) closeAttachMenu();
+  else openAttachMenu();
+});
+
+function pickAndSend(kind, accept) {
+  if (!state.activeJid) { toast('Ouvre une conversation d abord', 'warning'); return; }
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = accept;
+  input.onchange = async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    await uploadMedia(file, kind);
+  };
+  input.click();
+}
+
+async function uploadMedia(file, kind) {
+  if (!state.activeJid) return;
+  if (file.size > 55 * 1024 * 1024) {
+    toast('Fichier trop lourd (max 55 MB)', 'error');
+    return;
+  }
+  const jid = state.activeJid;
+  toast(`Envoi: ${file.name} (${formatBytes(file.size)})...`, 'info');
+  try {
+    const dataBase64 = await fileToBase64(file);
+    const body = {
+      kind,
+      filename: file.name,
+      mimetype: file.type || null,
+      dataBase64,
+      caption: els.composerInput.value.trim() || undefined,
+    };
+    const res = await api(`/api/chats/${encodeURIComponent(jid)}/send-media`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    if (res?.ok) {
+      els.composerInput.value = '';
+      els.composerInput.dispatchEvent(new Event('input'));
+      toast(`Envoye: ${file.name}`, 'success');
+    } else {
+      toast('Echec envoi media', 'error');
+    }
+  } catch (e) {
+    toast('Erreur envoi: ' + e.message, 'error');
+  }
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const result = r.result;
+      // dataURL: "data:<mime>;base64,<b64>" → keep only b64 part
+      const b64 = String(result).split(',')[1] ?? '';
+      resolve(b64);
+    };
+    r.onerror = () => reject(new Error('read failed'));
+    r.readAsDataURL(file);
+  });
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+    r.onerror = () => reject(new Error('blob read failed'));
+    r.readAsDataURL(blob);
+  });
+}
+
+// ==================== Voice recorder ====================
+let voiceRec = null; // { stream, recorder, chunks, startedAt, timerId }
+
+async function startVoiceRecording() {
+  if (!state.activeJid) { toast('Ouvre une conversation d abord', 'warning'); return; }
+  if (voiceRec) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    toast('Micro refuse ou indisponible', 'error');
+    return;
+  }
+  const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+    ? 'audio/webm;codecs=opus'
+    : (MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus' : '');
+  const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  const chunks = [];
+  recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+  recorder.onstop = async () => {
+    try {
+      const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+      if (voiceRec && voiceRec.cancelled) { cleanupVoice(); return; }
+      if (blob.size < 500) { toast('Enregistrement trop court', 'warning'); cleanupVoice(); return; }
+      toast(`Envoi note vocale (${formatBytes(blob.size)})...`, 'info');
+      const dataBase64 = await blobToBase64(blob);
+      const ext = (recorder.mimeType && recorder.mimeType.includes('ogg')) ? 'ogg' : 'webm';
+      const res = await api(`/api/chats/${encodeURIComponent(state.activeJid)}/send-media`, {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'audio',
+          filename: `voice-${Date.now()}.${ext}`,
+          mimetype: recorder.mimeType || 'audio/webm;codecs=opus',
+          dataBase64,
+        }),
+      });
+      if (res?.ok) toast('Note vocale envoyee', 'success');
+      else toast('Echec envoi note vocale', 'error');
+    } catch (e) {
+      toast('Erreur: ' + e.message, 'error');
+    } finally {
+      cleanupVoice();
+    }
+  };
+  voiceRec = { stream, recorder, chunks, startedAt: Date.now(), timerId: null, cancelled: false };
+  recorder.start();
+  showVoiceBar();
+}
+
+function cleanupVoice() {
+  if (voiceRec?.stream) for (const t of voiceRec.stream.getTracks()) t.stop();
+  if (voiceRec?.timerId) clearInterval(voiceRec.timerId);
+  voiceRec = null;
+  hideVoiceBar();
+}
+
+function showVoiceBar() {
+  let bar = document.getElementById('voice-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'voice-bar';
+    bar.className = 'voice-bar';
+    bar.innerHTML = `
+      <button class="voice-cancel icon-btn" type="button" title="Annuler">${window.icon('delete', 20)}</button>
+      <span class="voice-dot"></span>
+      <span class="voice-time" id="voice-time">0:00</span>
+      <span class="voice-hint">Enregistrement...</span>
+      <button class="voice-send icon-btn" type="button" title="Envoyer">${window.icon('send', 20)}</button>
+    `;
+    document.querySelector('.composer-bar').appendChild(bar);
+    bar.querySelector('.voice-cancel').addEventListener('click', () => {
+      if (voiceRec) { voiceRec.cancelled = true; voiceRec.recorder.stop(); }
+    });
+    bar.querySelector('.voice-send').addEventListener('click', () => {
+      if (voiceRec) voiceRec.recorder.stop();
+    });
+  }
+  bar.classList.remove('hidden');
+  document.querySelector('.composer-bar').classList.add('recording');
+  voiceRec.timerId = setInterval(() => {
+    const s = Math.floor((Date.now() - voiceRec.startedAt) / 1000);
+    const mm = Math.floor(s / 60);
+    const ss = String(s % 60).padStart(2, '0');
+    document.getElementById('voice-time').textContent = `${mm}:${ss}`;
+  }, 250);
+}
+
+function hideVoiceBar() {
+  const bar = document.getElementById('voice-bar');
+  if (bar) bar.classList.add('hidden');
+  document.querySelector('.composer-bar')?.classList.remove('recording');
+}
+
+// ==================== Mentions autocomplete ====================
+let mentionsPopup = null;
+let mentionsActiveIdx = 0;
+let mentionsCurrent = []; // list of {jid, label}
+
+function getParticipantsForActiveChat() {
+  // In a DM or non-group, no autocomplete.
+  const contact = state.contacts.find((c) => c.jid === state.activeJid);
+  if (!contact || (contact.kind !== 'group' && contact.kind !== 'community')) return [];
+  const seen = new Map();
+  for (const m of state.messages) {
+    if (m.from_me) continue;
+    if (!m.participant) continue;
+    const label = m.participant_name || formatJid(m.participant_pn || m.participant);
+    if (!seen.has(m.participant)) seen.set(m.participant, { jid: m.participant, label });
+  }
+  return Array.from(seen.values());
+}
+
+function currentMentionToken() {
+  const input = els.composerInput;
+  const val = input.value;
+  const caret = input.selectionStart ?? val.length;
+  // Find last @ before caret that is either at start or preceded by whitespace
+  let i = caret - 1;
+  while (i >= 0 && !/\s/.test(val[i])) {
+    if (val[i] === '@') {
+      const prev = i === 0 ? ' ' : val[i - 1];
+      if (/\s/.test(prev) || i === 0) {
+        return { atIndex: i, query: val.slice(i + 1, caret).toLowerCase() };
+      }
+      return null;
+    }
+    i--;
+  }
+  return null;
+}
+
+function updateMentionsAutocomplete() {
+  const token = currentMentionToken();
+  if (!token) { hideMentionsPopup(); return; }
+  const participants = getParticipantsForActiveChat();
+  if (!participants.length) { hideMentionsPopup(); return; }
+  const q = token.query;
+  const filtered = participants.filter((p) =>
+    (p.label || '').toLowerCase().includes(q) ||
+    (p.jid || '').toLowerCase().includes(q)
+  ).slice(0, 8);
+  if (!filtered.length) { hideMentionsPopup(); return; }
+  mentionsCurrent = filtered;
+  mentionsActiveIdx = 0;
+  renderMentionsPopup();
+}
+
+function renderMentionsPopup() {
+  let pop = document.getElementById('mentions-popup');
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'mentions-popup';
+    pop.className = 'mentions-popup';
+    document.querySelector('.composer-bar').appendChild(pop);
+    pop.addEventListener('click', (e) => {
+      const row = e.target.closest('.mention-row');
+      if (!row) return;
+      const idx = Number(row.dataset.idx);
+      insertMention(mentionsCurrent[idx]);
+    });
+  }
+  pop.innerHTML = mentionsCurrent.map((p, i) => {
+    const number = (p.jid || '').replace(/@.*/, '').replace(/[^0-9]/g, '');
+    return `<div class="mention-row ${i === mentionsActiveIdx ? 'active' : ''}" data-idx="${i}">
+      <span class="mention-at">@</span>
+      <span class="mention-name">${escapeHtml(p.label)}</span>
+      <span class="mention-num">${number}</span>
+    </div>`;
+  }).join('');
+  pop.classList.remove('hidden');
+}
+
+function hideMentionsPopup() {
+  const pop = document.getElementById('mentions-popup');
+  if (pop) pop.classList.add('hidden');
+  mentionsCurrent = [];
+}
+
+function insertMention(p) {
+  if (!p) return;
+  const input = els.composerInput;
+  const token = currentMentionToken();
+  if (!token) return;
+  const number = (p.jid || '').replace(/@.*/, '').replace(/[^0-9]/g, '');
+  if (!number) return;
+  const before = input.value.slice(0, token.atIndex);
+  const after = input.value.slice(input.selectionStart ?? input.value.length);
+  const insert = `@${number} `;
+  input.value = before + insert + after;
+  const caret = before.length + insert.length;
+  input.selectionStart = input.selectionEnd = caret;
+  input.focus();
+  input.dispatchEvent(new Event('input'));
+  hideMentionsPopup();
+}
+
+els.composerInput.addEventListener('keydown', (e) => {
+  if (!mentionsCurrent.length) return;
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    mentionsActiveIdx = (mentionsActiveIdx + 1) % mentionsCurrent.length;
+    renderMentionsPopup();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    mentionsActiveIdx = (mentionsActiveIdx - 1 + mentionsCurrent.length) % mentionsCurrent.length;
+    renderMentionsPopup();
+  } else if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    insertMention(mentionsCurrent[mentionsActiveIdx]);
+  } else if (e.key === 'Escape') {
+    hideMentionsPopup();
+  }
+});
+
+// ==================== Formatting toolbar (B/I/S/code on selection) ====================
+const FORMAT_CHIPS = [
+  { key: 'bold',   label: 'B', wrap: '*',    title: 'Gras' },
+  { key: 'italic', label: 'I', wrap: '_',    title: 'Italique' },
+  { key: 'strike', label: 'S', wrap: '~',    title: 'Barre' },
+  { key: 'code',   label: '<>', wrap: '```', title: 'Monospace' },
+];
+
+function ensureFormatToolbar() {
+  let bar = document.getElementById('format-toolbar');
+  if (bar) return bar;
+  bar = document.createElement('div');
+  bar.id = 'format-toolbar';
+  bar.className = 'format-toolbar hidden';
+  bar.innerHTML = FORMAT_CHIPS.map((c) =>
+    `<button class="format-chip" data-key="${c.key}" data-wrap="${c.wrap}" title="${c.title}" type="button">${c.label}</button>`
+  ).join('');
+  document.body.appendChild(bar);
+  bar.addEventListener('mousedown', (e) => e.preventDefault()); // keep selection alive
+  bar.addEventListener('click', (e) => {
+    const chip = e.target.closest('.format-chip');
+    if (!chip) return;
+    wrapSelection(chip.dataset.wrap);
+  });
+  return bar;
+}
+
+function wrapSelection(marker) {
+  const input = els.composerInput;
+  const s = input.selectionStart ?? 0;
+  const e = input.selectionEnd ?? 0;
+  if (s === e) return;
+  const sel = input.value.slice(s, e);
+  const wrapped = marker + sel + marker;
+  input.value = input.value.slice(0, s) + wrapped + input.value.slice(e);
+  input.selectionStart = s + marker.length;
+  input.selectionEnd = e + marker.length;
+  input.focus();
+  input.dispatchEvent(new Event('input'));
+  hideFormatToolbar();
+}
+
+function showFormatToolbar() {
+  const input = els.composerInput;
+  const s = input.selectionStart ?? 0;
+  const e = input.selectionEnd ?? 0;
+  if (s === e) { hideFormatToolbar(); return; }
+  const bar = ensureFormatToolbar();
+  bar.classList.remove('hidden');
+  const rect = input.getBoundingClientRect();
+  // Rough position: center above the composer input area
+  const barWidth = bar.offsetWidth || 160;
+  const left = Math.max(8, rect.left + rect.width / 2 - barWidth / 2);
+  const top = Math.max(8, rect.top - bar.offsetHeight - 8);
+  bar.style.left = left + 'px';
+  bar.style.top = top + 'px';
+}
+
+function hideFormatToolbar() {
+  const bar = document.getElementById('format-toolbar');
+  if (bar) bar.classList.add('hidden');
+}
+
+els.composerInput.addEventListener('select', showFormatToolbar);
+els.composerInput.addEventListener('mouseup', () => setTimeout(showFormatToolbar, 0));
+els.composerInput.addEventListener('keyup', (e) => {
+  if (e.shiftKey || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+    setTimeout(showFormatToolbar, 0);
+  }
+});
+els.composerInput.addEventListener('blur', () => setTimeout(hideFormatToolbar, 180));
 
 // Me avatar (deterministic from device id stored in localStorage, fallback 'moi')
 function initMeAvatar() {

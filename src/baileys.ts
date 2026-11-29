@@ -339,6 +339,8 @@ export class WaClient {
       try {
         if (!ev || !ev.presences) return;
         const chatJid = ev.id || Object.keys(ev.presences)[0];
+        // DIAG: log every presence event raw so we can tell what WA actually pushes.
+        console.log('[presence-raw]', JSON.stringify({ chatJid, presences: ev.presences }));
         for (const [jid, p] of Object.entries<any>(ev.presences)) {
           const state: PresenceState = {
             jid,
@@ -830,6 +832,18 @@ export class WaClient {
   // missing group or transient error returns false, never throws.
   // Rich group info for the right-hand panel: subject, description,
   // participants (with admin role), optional invite code (best-effort).
+  // Fetch the URL of a profile picture from WhatsApp. Returns undefined when
+  // the contact has hidden their picture or is not reachable. 'preview' is a
+  // small thumbnail (~96px); 'image' is the high-res original.
+  async fetchProfilePicUrl(jid: string, type: 'preview' | 'image' = 'preview'): Promise<string | undefined> {
+    if (!this.sock) return undefined;
+    try {
+      return await this.sock.profilePictureUrl(jid, type, 8000);
+    } catch {
+      return undefined;
+    }
+  }
+
   // Subscribe to presence updates for a specific JID. Idempotent per session.
   // Does NOT broadcast our own presence (stealth preserved): we only ask the
   // server to push us updates, which is a pull operation on WhatsApp.

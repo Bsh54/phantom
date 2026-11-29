@@ -70,32 +70,37 @@ function initials(name) {
   return name.trim().split(/\s+/).slice(0, 2).map(s => s[0]?.toUpperCase() ?? '').join('') || '?';
 }
 function avatarHtml(jid, label, kind) {
-  if (kind === 'group') {
-    const g = AVATAR_GRADIENTS[hashString(jid) % AVATAR_GRADIENTS.length];
-    return `<div class="avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]});color:#fff;">${icon('groups', 22)}</div>`;
-  }
-  if (kind === 'community') {
-    const g = AVATAR_GRADIENTS[hashString(jid + 'c') % AVATAR_GRADIENTS.length];
-    return `<div class="avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]});color:#fff;">${icon('diversity_3', 22)}</div>`;
-  }
-  if (kind === 'newsletter') {
-    const g = AVATAR_GRADIENTS[hashString(jid + 'n') % AVATAR_GRADIENTS.length];
-    return `<div class="avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]});color:#fff;">${icon('campaign', 22)}</div>`;
-  }
-  const g = AVATAR_GRADIENTS[hashString(jid) % AVATAR_GRADIENTS.length];
-  const init = initials(label);
-  return `<div class="avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]});color:#fff;">${escapeHtml(init)}</div>`;
+  // Generate the fallback gradient+initials/icon FIRST (visible instantly,
+  // never flickers). Then overlay an <img> that loads the real WhatsApp
+  // profile picture from our backend cache. On 404 (contact has no picture
+  // or privacy blocks us) the <img> hides itself and the fallback stays.
+  const seed = kind === 'community' ? jid + 'c'
+    : kind === 'newsletter' ? jid + 'n'
+    : jid;
+  const g = AVATAR_GRADIENTS[hashString(seed) % AVATAR_GRADIENTS.length];
+  let inside;
+  if (kind === 'group') inside = icon('groups', 22);
+  else if (kind === 'community') inside = icon('diversity_3', 22);
+  else if (kind === 'newsletter') inside = icon('campaign', 22);
+  else inside = escapeHtml(initials(label));
+  const avatarUrl = `/api/chats/${encodeURIComponent(jid)}/avatar`;
+  return `<div class="avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]});color:#fff;"><span class="avatar-fallback">${inside}</span><img class="avatar-img" src="${avatarUrl}" alt="" loading="lazy" onerror="this.remove()"></div>`;
 }
+
 function headerAvatarInline(jid, label, kind) {
-  const g = AVATAR_GRADIENTS[hashString(jid) % AVATAR_GRADIENTS.length];
+  const seed = kind === 'community' ? jid + 'c'
+    : kind === 'newsletter' ? jid + 'n'
+    : jid;
+  const g = AVATAR_GRADIENTS[hashString(seed) % AVATAR_GRADIENTS.length];
   els.chatAvatar.style.background = `linear-gradient(135deg,${g[0]},${g[1]})`;
-  if (kind === 'group' || kind === 'community' || kind === 'newsletter') {
-    const ico = kind === 'group' ? 'groups' : kind === 'community' ? 'diversity_3' : 'campaign';
-    els.chatAvatar.style.color = '#fff';
-    els.chatAvatar.innerHTML = icon(ico, 20);
-  } else {
-    els.chatAvatar.textContent = initials(label);
-  }
+  let inside;
+  if (kind === 'group') inside = icon('groups', 20);
+  else if (kind === 'community') inside = icon('diversity_3', 20);
+  else if (kind === 'newsletter') inside = icon('campaign', 20);
+  else { els.chatAvatar.style.color = '#fff'; inside = escapeHtml(initials(label)); }
+  if (kind === 'group' || kind === 'community' || kind === 'newsletter') els.chatAvatar.style.color = '#fff';
+  const avatarUrl = `/api/chats/${encodeURIComponent(jid)}/avatar`;
+  els.chatAvatar.innerHTML = `<span class="avatar-fallback">${inside}</span><img class="avatar-img" src="${avatarUrl}" alt="" onerror="this.remove()">`;
 }
 
 // ==================== API ====================
@@ -2028,7 +2033,8 @@ async function loadGroupInfo(jid) {
       const name = formatJid(idForLabel);
       const avatarChar = (name || '?').slice(0, 2).toUpperCase();
       const g = AVATAR_GRADIENTS[hashString(p.jid) % AVATAR_GRADIENTS.length];
-      const avatar = `<div class="info-member-avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]})">${escapeHtml(avatarChar)}</div>`;
+      const avatarUrl = `/api/chats/${encodeURIComponent(p.jid)}/avatar`;
+      const avatar = `<div class="info-member-avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]})"><span>${escapeHtml(avatarChar)}</span><img class="avatar-img" src="${avatarUrl}" loading="lazy" onerror="this.remove()"></div>`;
       const badge = p.admin === 'super' ? '<span class="info-admin super">Createur</span>'
         : p.admin === 'admin' ? '<span class="info-admin">Admin</span>'
         : '';

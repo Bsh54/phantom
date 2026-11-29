@@ -43,6 +43,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 const MEDIA_DIR = path.resolve(__dirname, '..', 'data', 'media');
+const AVATAR_DIR = path.resolve(__dirname, '..', 'data', 'avatars');
+if (!fs.existsSync(AVATAR_DIR)) fs.mkdirSync(AVATAR_DIR, { recursive: true });
+// Negative cache: JIDs for which WA said "no picture" — we skip for 1h so we
+// don't hammer WhatsApp on every chat-row render.
+const avatarNegativeCache = new Map<string, number>();
+const AVATAR_NEGATIVE_TTL_MS = 60 * 60 * 1000;
+function avatarFilePath(jid: string): string {
+  // Replace @ and . and : so the filename is safe on all filesystems.
+  const safe = jid.replace(/[^a-zA-Z0-9]/g, '_');
+  return path.join(AVATAR_DIR, `${safe}.jpg`);
+}
 
 const PORT = Number(process.env.PORT ?? 3300);
 const HOST = process.env.HOST ?? '127.0.0.1';
@@ -533,6 +544,54 @@ app.get<{ Params: { jid: string }; Querystring: { before?: string; limit?: strin
   },
 );
 
+// Avatar of a chat/contact. Served from local cache; downloaded from WA on
+// first request. Returns 404 when WA refused (privacy or no picture). The
+// frontend falls back to the deterministic gradient+initials avatar in that
+// case. Honors a negative cache to avoid hammering WA for JIDs that have no
+// picture.
+app.get<{ Params: { jid: string }; Querystring: { refresh?: string } }>(
+  '/api/chats/:jid/avatar',
+  async (req, reply) => {
+    const { jid } = req.params;
+    const refresh = req.query.refresh === '1';
+    const fp = avatarFilePath(jid);
+    const serveFile = () => {
+      const buf = fs.readFileSync(fp);
+      reply.header('Content-Type', 'image/jpeg');
+      reply.header('Cache-Control', 'public, max-age=86400'); // 1 day browser cache
+      return reply.send(buf);
+    };
+    if (!refresh && fs.existsSync(fp)) {
+      return serveFile();
+    }
+    // Negative cache: skip if we recently got "no picture" for this JID.
+    const negAt = avatarNegativeCache.get(jid);
+    if (!refresh && negAt && (Date.now() - negAt) < AVATAR_NEGATIVE_TTL_MS) {
+      return reply.code(404).send({ error: 'no picture' });
+    }
+    if (!wa.isConnected()) return reply.code(503).send({ error: 'not connected' });
+    try {
+      const url = await wa.fetchProfilePicUrl(jid, 'preview');
+      if (!url) {
+        avatarNegativeCache.set(jid, Date.now());
+        return reply.code(404).send({ error: 'no picture' });
+      }
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        avatarNegativeCache.set(jid, Date.now());
+        return reply.code(404).send({ error: 'fetch failed' });
+      }
+      const arr = new Uint8Array(await resp.arrayBuffer());
+      fs.writeFileSync(fp, Buffer.from(arr));
+      avatarNegativeCache.delete(jid); // positive hit, clear negative
+      return serveFile();
+    } catch (e) {
+      avatarNegativeCache.set(jid, Date.now());
+      return reply.code(404).send({ error: (e as Error).message });
+    }
+  },
+);
+
 // Media gallery for a single chat. Kinds is a comma-separated list, defaults to
 // 'image,video'. Returns stored messages (with media_path) sorted ts DESC.
 app.get<{ Params: { jid: string }; Querystring: { kinds?: string; limit?: string } }>(
@@ -544,6 +603,18 @@ app.get<{ Params: { jid: string }; Querystring: { kinds?: string; limit?: string
     return rows;
   },
 );
+
+// DIAG: subscribe to presence on the N most recently active chats and return
+// the count. Use with a short wait, then tail phantom.log for '[presence-raw]'.
+app.post<{ Body: { limit?: number } }>('/api/admin/presence-probe', async (req, reply) => {
+  if (!wa.isConnected()) return reply.code(503).send({ error: 'not connected' });
+  const limit = Math.max(1, Math.min(Number(req.body?.limit ?? 10), 50));
+  const chats = listAllChatJids().slice(0, limit);
+  for (const c of chats) {
+    wa.subscribePresence(c.jid).catch(() => {});
+  }
+  return { subscribed: chats.length, jids: chats.map((c) => c.jid) };
+});
 
 // Presence of a chat (online / lastSeen / typing). Returns the last known state
 // from the cache and triggers a subscription so future updates are pushed via

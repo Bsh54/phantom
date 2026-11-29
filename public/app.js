@@ -140,7 +140,25 @@ async function openChat(jid) {
   const label = labelForContact(contact) || formatJid(jid);
   const kind = contact?.kind || 'dm';
   els.chatName.innerHTML = escapeHtml(label) + (kind !== 'dm' ? ` <span class="kind-badge ${kind}">${kindLabel(kind)}</span>` : '');
-  els.chatJid.textContent = contact?.resolved_pn ? formatJid(contact.resolved_pn) : formatJid(jid);
+  // FIX: never show a raw @g.us / @lid / @newsletter JID in the header.
+  // - DM: resolved phone number if we have it, else the digits of the JID
+  // - Group / community: load participant count in the background
+  // - Newsletter / channel: a human label
+  if (kind === 'group' || kind === 'community') {
+    els.chatJid.textContent = kind === 'community' ? 'Communaute' : 'Groupe';
+    api(`/api/chats/${encodeURIComponent(jid)}/group-info`).then((info) => {
+      if (state.activeJid !== jid) return;
+      if (info && Array.isArray(info.participants)) {
+        els.chatJid.textContent = `${info.participants.length} participant${info.participants.length > 1 ? 's' : ''}`;
+      }
+    }).catch(() => {});
+  } else if (kind === 'newsletter') {
+    els.chatJid.textContent = 'Chaine';
+  } else {
+    // DM: show the real phone number, not the raw @s.whatsapp.net JID.
+    const pn = contact?.resolved_pn || (jid.endsWith('@s.whatsapp.net') ? jid : '');
+    els.chatJid.textContent = pn ? formatJid(pn) : '';
+  }
   headerAvatarInline(jid, label, kind);
   showView('chat');
   state.messages = await api(`/api/chats/${encodeURIComponent(jid)}/messages?limit=60`);
@@ -425,6 +443,12 @@ function renderMessages(preserveScroll) {
   let lastTs = 0;
   for (let i = 0; i < state.messages.length; i++) {
     const m = state.messages[i];
+    // FIX: skip "ghost" messages (no body, no media, no quote, no deletion, no
+    // reactions). These are system/unsupported WA messages that otherwise show
+    // as empty bubbles with only a participant name + timestamp.
+    const hasReactions = Array.isArray(m.reactions) && m.reactions.length > 0;
+    const hasContent = m.body || m.media_kind || m.media_path || m.quoted_id || m.deleted_at || hasReactions;
+    if (!hasContent) continue;
     const day = new Date(m.ts).toDateString();
     if (day !== lastDay) {
       items.push({ type: 'sep', ts: m.ts });
@@ -720,6 +744,41 @@ function bindAudioPlayers(root) {
   }
 }
 
+// Copy text to clipboard with HTTP fallback. navigator.clipboard.writeText
+// requires a secure context (HTTPS or localhost); on a plain HTTP VPS it
+// silently throws. We fall back to the legacy document.execCommand('copy')
+// via a hidden textarea which works in insecure contexts too.
+function copyToClipboard(text) {
+  if (!text) { toast('Rien a copier', 'warning'); return; }
+  const done = () => toast('Copie', 'success');
+  const fail = () => toast('Echec copie: selection non autorisee', 'error');
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => legacyCopy(text, done, fail));
+  } else {
+    legacyCopy(text, done, fail);
+  }
+}
+
+function legacyCopy(text, onOk, onErr) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok) onOk(); else onErr();
+  } catch (e) {
+    onErr();
+  }
+}
+
 function bindBubbleActions() {
   for (const btn of els.messages.querySelectorAll('.bubble-act')) {
     btn.addEventListener('click', (e) => {
@@ -730,7 +789,7 @@ function bindBubbleActions() {
       if (!m) return;
       if (act === 'reply') startReply(m);
       else if (act === 'forward') openForwardModal(m);
-      else if (act === 'copy') navigator.clipboard.writeText(m.body || '').catch(() => {});
+      else if (act === 'copy') copyToClipboard(m.body || (m.media_kind ? `[${m.media_kind}]` : ''));
       else if (act === 'edit') {
         const next = prompt('Nouveau texte:', m.body || '');
         if (next !== null && next.trim() && next !== m.body) editMessage(id, next.trim());
@@ -1910,6 +1969,7 @@ async function renderInfoPanel() {
     </section>
     <section class="info-section info-actions">
       <button class="info-action" data-act="rename">✏\u{FE0F} Renommer</button>
+      <button class="info-action" data-act="fetch-older">\u{1F4DC} Charger plus d'historique</button>
       <button class="info-action" data-act="refresh">\u{1F504} Rafraichir metadata</button>
       ${isGroup ? '<button class="info-action danger" data-act="exit">\u{1F6AA} Quitter le groupe</button>' : ''}
     </section>
@@ -1939,7 +1999,7 @@ function renderGroupInfoShell() {
       <div class="info-section-head">Groupe</div>
       <div id="info-group-desc" class="info-group-desc"></div>
       <div id="info-group-invite" class="info-group-invite"></div>
-      <div id="info-group-members" class="info-group-members"><div class="info-empty">Chargement des membres...</div></div>
+      <div id="info-group-members" class="info-group-members skeleton-rows"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
     </section>
   `;
 }
@@ -1961,6 +2021,7 @@ async function loadGroupInfo(jid) {
       inviteEl.innerHTML = '';
     }
     const members = info.participants || [];
+    membersEl.classList.remove('skeleton-rows');
     const header = `<div class="info-members-count">${members.length} participant${members.length > 1 ? 's' : ''}</div>`;
     const rows = members.map((p) => {
       const idForLabel = p.pn || p.jid;
@@ -1983,7 +2044,8 @@ async function loadGroupInfo(jid) {
 async function loadInfoMedia(kinds) {
   const grid = document.getElementById('info-media-grid');
   if (!grid) return;
-  grid.innerHTML = '<div class="info-empty">Chargement...</div>';
+  grid.className = 'info-media-grid skeleton-grid';
+  grid.innerHTML = '<div class="skeleton"></div>'.repeat(9);
   try {
     const rows = await api(`/api/chats/${encodeURIComponent(state.activeJid)}/media?kinds=${encodeURIComponent(kinds)}&limit=100`);
     if (!rows.length) { grid.innerHTML = '<div class="info-empty">Aucun element</div>'; return; }
@@ -2017,8 +2079,11 @@ async function loadInfoMedia(kinds) {
 async function loadInfoStarred(jid) {
   const list = document.getElementById('info-starred-list');
   if (!list) return;
+  list.className = 'info-starred-list skeleton-rows';
+  list.innerHTML = '<div class="skeleton"></div>'.repeat(3);
   try {
     const all = await api('/api/starred');
+    list.className = 'info-starred-list';
     const forThisChat = all.filter((m) => m.jid === jid).slice(0, 20);
     if (!forThisChat.length) {
       list.innerHTML = '<div class="info-empty">Aucun message favori</div>';
@@ -2035,8 +2100,22 @@ async function loadInfoStarred(jid) {
 }
 
 function onInfoAction(act) {
-  if (act === 'rename') els.rename.click();
-  else if (act === 'refresh') {
+  if (act === 'rename') {
+    // The rename button was moved out of the header; trigger the same flow.
+    if (!state.activeJid) return;
+    const current = state.contacts.find(c => c.jid === state.activeJid);
+    const newName = prompt('Nouveau nom pour ce contact:', current?.name || '');
+    if (newName === null) return;
+    api(`/api/chats/${encodeURIComponent(state.activeJid)}/name`, {
+      method: 'POST', body: JSON.stringify({ name: newName.trim() }),
+    }).then(() => {
+      loadContacts();
+      els.chatName.textContent = newName.trim() || formatJid(state.activeJid);
+    }).catch((e) => toast('Erreur: ' + e.message, 'error'));
+  } else if (act === 'fetch-older') {
+    fetchOlderFromWa(state.activeJid);
+    toast('Chargement d\'historique demande', 'info');
+  } else if (act === 'refresh') {
     api(`/api/chats/${encodeURIComponent(state.activeJid)}/refresh-meta`, { method: 'POST' })
       .then(() => { loadContacts(); toast('Metadata rafraichies', 'success'); })
       .catch((e) => toast('Erreur: ' + e.message, 'error'));

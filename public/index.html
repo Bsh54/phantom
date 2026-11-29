@@ -6,7 +6,7 @@
   <title>Phantom</title>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261129-v7" />
+  <link rel="stylesheet" href="/styles.css?v=20261129-v9" />
 </head>
 <body>
 
@@ -114,10 +114,11 @@
           </div>
         </div>
         <div class="chat-head-right">
-          <button id="fetch-older" class="icon-btn" title="Charger plus d'historique depuis WhatsApp"><i data-icon="archive"></i></button>
           <button id="search-in-chat" class="icon-btn" title="Rechercher dans la discussion"><i data-icon="search"></i></button>
-          <button id="rename" class="icon-btn" title="Renommer le contact"><i data-icon="edit"></i></button>
           <button id="chat-menu" class="icon-btn" title="Plus"><i data-icon="more_vert"></i></button>
+          <!-- actions secondaires (rename / fetch-older) migrees dans le panel info droit -->
+          <button id="fetch-older" class="hidden" aria-hidden="true"></button>
+          <button id="rename" class="hidden" aria-hidden="true"></button>
         </div>
       </header>
 
@@ -130,7 +131,7 @@
         <button class="icon-btn" id="btn-attach" title="Pieces jointes"><i data-icon="attach_file"></i></button>
         <form id="composer" class="composer-form">
           <div class="composer-input-wrap">
-            <input id="composer-input" type="text" placeholder="Saisissez un message...   (*gras*  _italique_  ~barre~  ```mono```)" autocomplete="off" />
+            <input id="composer-input" type="text" placeholder="Saisissez un message" autocomplete="off" />
           </div>
           <button type="submit" style="display:none;">envoyer</button>
         </form>
@@ -173,6 +174,6 @@
 </div>
 
 <script src="/icons.js?v=20261129-v5"></script>
-<script src="/app.js?v=20261129-v7"></script>
+<script src="/app.js?v=20261129-v9"></script>
 </body>
 </html>

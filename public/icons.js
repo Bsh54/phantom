@@ -61,6 +61,12 @@
       '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
     description:
       '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/><path d="M8 9h2"/>',
+    check:
+      '<path d="M4 12l5 5 11-11"/>',
+    schedule:
+      '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    arrow_downward:
+      '<path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/>',
   };
 
   function svg(name, size) {

@@ -37,6 +37,9 @@ let state = {
   forwardSource: null,
   loadingOlder: false,
   hasMoreOlder: true,
+  unreadMarkerId: undefined, // id of message where '--- N non lus ---' is inserted
+  unreadMarkerCount: 0,
+  newMessageCount: 0, // badge for scroll-to-bottom when user is scrolled up
 };
 
 // ==================== Avatar generator (local, deterministic) ====================
@@ -129,6 +132,9 @@ async function openChat(jid) {
   state.activeJid = jid;
   state.hasMoreOlder = true;
   state.loadingOlder = false;
+  state.unreadMarkerId = undefined;  // force recomputation on next render
+  state.unreadMarkerCount = 0;
+  state.newMessageCount = 0;         // for scroll-to-bottom badge
   document.body.classList.add('chat-open');
   const contact = state.contacts.find(c => c.jid === jid);
   const label = labelForContact(contact) || formatJid(jid);
@@ -338,23 +344,70 @@ function renderList() {
   }
 }
 
+function statusIconHtml(status) {
+  // Phantom message delivery status (from_me only).
+  // Mapping: null/sending -> clock, sent -> single check, delivered -> double check gray, read -> double check cyan.
+  const s = status || 'sent';
+  if (s === 'sending' || s === 'pending') return `<span class="check-clock">${icon('schedule', 13)}</span>`;
+  if (s === 'read') return `<span class="check-read">${icon('done_all', 15)}</span>`;
+  if (s === 'delivered') return `<span class="check-delivered">${icon('done_all', 15)}</span>`;
+  return `<span class="check-sent">${icon('check', 15)}</span>`;
+}
+
 function renderMessages(preserveScroll) {
   const active = state.contacts.find(c => c.jid === state.activeJid);
   const isGroup = active && (active.kind === 'group' || active.kind === 'community');
   const msgById = new Map(state.messages.map(m => [m.id, m]));
-  const groups = [];
+
+  // Determine unread marker position: inserted ONCE when entering a chat with
+  // unread messages, before the (len - unread)th message. Stored on state so
+  // it doesn't move when new live messages arrive.
+  if (state.unreadMarkerId === undefined) {
+    if (active && active.unread > 0 && state.messages.length >= active.unread) {
+      const idx = state.messages.length - active.unread;
+      state.unreadMarkerId = state.messages[idx]?.id || null;
+      state.unreadMarkerCount = active.unread;
+    } else {
+      state.unreadMarkerId = null;
+      state.unreadMarkerCount = 0;
+    }
+  }
+
+  const items = [];
   let lastDay = null;
-  for (const m of state.messages) {
+  let lastAuthorKey = null;  // 'me' or participant jid
+  let lastTs = 0;
+  for (let i = 0; i < state.messages.length; i++) {
+    const m = state.messages[i];
     const day = new Date(m.ts).toDateString();
     if (day !== lastDay) {
-      groups.push({ type: 'sep', ts: m.ts });
+      items.push({ type: 'sep', ts: m.ts });
       lastDay = day;
+      lastAuthorKey = null; // reset grouping on day boundary
     }
-    groups.push({ type: 'msg', m });
+    if (state.unreadMarkerId && m.id === state.unreadMarkerId) {
+      items.push({ type: 'unread', count: state.unreadMarkerCount });
+      lastAuthorKey = null; // reset grouping at the unread boundary
+    }
+    const authorKey = m.from_me ? 'me' : (m.participant || m.jid);
+    const sameAuthor = authorKey === lastAuthorKey;
+    const closeInTime = (m.ts - lastTs) < 2 * 60 * 1000;
+    const grouped = sameAuthor && closeInTime;
+    items.push({ type: 'msg', m, grouped });
+    lastAuthorKey = authorKey;
+    lastTs = m.ts;
   }
-  els.messages.innerHTML = groups.map(g => {
+
+  els.messages.innerHTML = items.map((g, idx) => {
     if (g.type === 'sep') return `<div class="date-sep"><span>${formatDateSep(g.ts)}</span></div>`;
+    if (g.type === 'unread') return `<div class="unread-sep"><span>${g.count} message${g.count > 1 ? 's' : ''} non lu${g.count > 1 ? 's' : ''}</span></div>`;
     const m = g.m;
+    const grouped = g.grouped;
+    // Does the next item continue the same author group? Needed to decide whether
+    // this bubble is the LAST of its group (shows timestamp + check) or in between.
+    const next = items[idx + 1];
+    const nextGrouped = next && next.type === 'msg' && next.grouped;
+    const isLastOfGroup = !nextGrouped;
     const side = m.from_me ? 'me' : 'them';
     let media = '';
     if (m.media_path && m.media_kind === 'image') {
@@ -373,7 +426,8 @@ function renderMessages(preserveScroll) {
     const body = m.body ? `<div class="caption">${formatWaText(escapeHtml(m.body))}</div>` : '';
     const time = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     let senderLine = '';
-    if (isGroup && !m.from_me) {
+    // Participant line only on the FIRST of an author group, in a group chat.
+    if (isGroup && !m.from_me && !grouped) {
       const sender = labelForParticipant(m);
       const colorIdx = hashString(m.participant || m.jid || sender) % 10;
       senderLine = `<div class="participant p-c${colorIdx}">${escapeHtml(sender)}</div>`;
@@ -384,7 +438,7 @@ function renderMessages(preserveScroll) {
       if (q) {
         const qSender = q.from_me ? 'Vous' : labelForParticipant(q);
         const qPreview = q.body ? q.body.slice(0, 120) : (q.media_kind ? `[${q.media_kind}]` : '');
-        quotedBlock = `<div class="quoted"><div class="quoted-sender">${escapeHtml(qSender)}</div><div class="quoted-body">${formatWaText(escapeHtml(qPreview))}</div></div>`;
+        quotedBlock = `<div class="quoted" data-quoted-id="${escapeHtml(m.quoted_id)}" title="Aller au message cite"><div class="quoted-sender">${escapeHtml(qSender)}</div><div class="quoted-body">${formatWaText(escapeHtml(qPreview))}</div></div>`;
       }
     }
     const quickReacts = QUICK_REACTIONS.map(e => `<button class="quick-react" data-emoji="${e}" data-id="${m.id}">${e}</button>`).join('');
@@ -417,14 +471,30 @@ function renderMessages(preserveScroll) {
     const editedLabel = m.edited_at && !isDeleted ? '<span class="edited-label">modifie</span>' : '';
     const starIndicator = m.starred ? '<span class="starred-ind">★</span>' : '';
     const contentInner = isDeleted
-      ? `<div class="caption deleted-msg">🚫 Ce message a ete supprime</div>`
+      ? `<div class="caption deleted-msg">\u{1F6AB} Ce message a ete supprime</div>`
       : `${quotedBlock}${media}${body}`;
-    const check = m.from_me && !isDeleted ? `<span class="check-read">${icon('done_all', 14)}</span>` : '';
-    return `<div class="bubble-wrap ${side}" data-msg-id="${m.id}"><div class="bubble ${side}${isDeleted ? ' deleted' : ''}">${actions}${senderLine}${contentInner}<span class="time">${starIndicator}${editedLabel}${time}${check}</span>${reactionsBar}</div></div>`;
+    const check = m.from_me && !isDeleted ? statusIconHtml(m.status) : '';
+    // Timestamp block: compact (only check icon if grouped-middle), full on last-of-group.
+    const timeBlock = isLastOfGroup
+      ? `<span class="time">${starIndicator}${editedLabel}${time}${check}</span>`
+      : (check ? `<span class="time time-compact">${check}</span>` : '');
+    const bubbleClasses = [
+      'bubble', side,
+      isDeleted ? 'deleted' : '',
+      grouped ? 'grouped' : 'first-of-group',
+      isLastOfGroup ? 'last-of-group' : '',
+    ].filter(Boolean).join(' ');
+    const wrapClasses = [
+      'bubble-wrap', side,
+      grouped ? 'grouped' : '',
+    ].filter(Boolean).join(' ');
+    return `<div class="${wrapClasses}" data-msg-id="${m.id}"><div class="${bubbleClasses}">${actions}${senderLine}${contentInner}${timeBlock}${reactionsBar}</div></div>`;
   }).join('');
   if (!preserveScroll) els.messages.scrollTop = els.messages.scrollHeight;
   bindBubbleActions();
   bindAudioPlayers(els.messages);
+  bindQuotedScroll();
+  updateScrollToBottomVisibility();
 }
 
 function formatDurationSec(sec) {
@@ -772,12 +842,19 @@ function connectWs() {
         renderList();
       }
       if (m.jid === state.activeJid) {
+        const wasAtBottom = isNearBottom();
         state.messages.push(m);
-        renderMessages();
-        await api(`/api/chats/${encodeURIComponent(m.jid)}/read`, { method: 'POST' }).catch(() => {});
-        // Reset unread locally after marking as read.
-        const c = state.contacts.find(x => x.jid === m.jid);
-        if (c) { c.unread = 0; renderList(); }
+        // If user is scrolled up, preserve position and increment unread counter badge.
+        renderMessages(/*preserveScroll*/ !wasAtBottom);
+        if (!wasAtBottom) {
+          state.newMessageCount++;
+          updateScrollToBottomVisibility();
+        } else {
+          // User is at bottom: mark read + reset their visible unread count.
+          await api(`/api/chats/${encodeURIComponent(m.jid)}/read`, { method: 'POST' }).catch(() => {});
+          const c = state.contacts.find(x => x.jid === m.jid);
+          if (c) { c.unread = 0; renderList(); }
+        }
       }
     }
     else if (data.type === 'reaction') {
@@ -1651,6 +1728,77 @@ els.composerInput.addEventListener('keyup', (e) => {
   }
 });
 els.composerInput.addEventListener('blur', () => setTimeout(hideFormatToolbar, 180));
+
+// ==================== Quoted reply: click to scroll to original ====================
+function bindQuotedScroll() {
+  for (const q of els.messages.querySelectorAll('.quoted[data-quoted-id]')) {
+    q.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = q.dataset.quotedId;
+      const target = els.messages.querySelector(`.bubble-wrap[data-msg-id="${CSS.escape(id)}"] .bubble`);
+      if (!target) {
+        toast('Message cite hors de la fenetre chargee (scroll plus haut)', 'info');
+        return;
+      }
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('flash');
+      setTimeout(() => target.classList.remove('flash'), 1400);
+    });
+  }
+}
+
+// ==================== Scroll-to-bottom floating button ====================
+function ensureScrollBottomBtn() {
+  let btn = document.getElementById('scroll-bottom');
+  if (btn) return btn;
+  btn = document.createElement('button');
+  btn.id = 'scroll-bottom';
+  btn.className = 'scroll-bottom hidden';
+  btn.type = 'button';
+  btn.title = 'Aller en bas';
+  btn.innerHTML = `${window.icon('arrow_downward', 20)}<span class="scroll-bottom-badge hidden" id="scroll-bottom-badge">0</span>`;
+  document.querySelector('.main').appendChild(btn);
+  btn.addEventListener('click', () => {
+    els.messages.scrollTo({ top: els.messages.scrollHeight, behavior: 'smooth' });
+    state.newMessageCount = 0;
+    updateScrollToBottomVisibility();
+  });
+  return btn;
+}
+
+function isNearBottom() {
+  const el = els.messages;
+  return (el.scrollHeight - el.scrollTop - el.clientHeight) < 120;
+}
+
+function updateScrollToBottomVisibility() {
+  const btn = ensureScrollBottomBtn();
+  const badge = document.getElementById('scroll-bottom-badge');
+  if (!state.activeJid) { btn.classList.add('hidden'); return; }
+  if (isNearBottom() && state.newMessageCount === 0) {
+    btn.classList.add('hidden');
+    badge.classList.add('hidden');
+  } else {
+    btn.classList.remove('hidden');
+    if (state.newMessageCount > 0) {
+      badge.textContent = state.newMessageCount > 99 ? '99+' : String(state.newMessageCount);
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+}
+
+els.messages.addEventListener('scroll', () => {
+  // Already there is a debounced older-loader; piggyback on the same event to
+  // refresh the scroll-to-bottom button visibility.
+  updateScrollToBottomVisibility();
+  if (isNearBottom()) {
+    state.newMessageCount = 0;
+    const badge = document.getElementById('scroll-bottom-badge');
+    if (badge) badge.classList.add('hidden');
+  }
+});
 
 // Me avatar (deterministic from device id stored in localStorage, fallback 'moi')
 function initMeAvatar() {

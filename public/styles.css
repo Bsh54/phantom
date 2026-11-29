@@ -715,8 +715,10 @@ button .ico, .rail-btn .ico, .icon-btn .ico, .bubble-act .ico { pointer-events: 
 .bubble-wrap {
   display: flex;
   animation: bubble-in 160ms var(--ease);
+  margin-top: var(--space-2); /* default spacing between distinct groups */
 }
 .bubble-wrap.me { justify-content: flex-end; }
+.bubble-wrap.grouped { margin-top: 1px; } /* tight stack for same-author chain */
 @keyframes bubble-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
@@ -735,9 +737,124 @@ button .ico, .rail-btn .ico, .icon-btn .ico, .bubble-act .ico { pointer-events: 
   user-select: text;
   -webkit-user-select: text;
 }
-.bubble.me { background: var(--bubble-me); border-top-right-radius: 0; }
-.bubble.them { background: var(--bubble-them); border-top-left-radius: 0; }
+.bubble.me { background: var(--bubble-me); }
+.bubble.them { background: var(--bubble-them); }
 .bubble.deleted { opacity: 0.75; }
+
+/* Tail: only on first-of-group (otherwise bubbles stack smooth) */
+.bubble.first-of-group.me { border-top-right-radius: 0; }
+.bubble.first-of-group.them { border-top-left-radius: 0; }
+.bubble.first-of-group.me::before {
+  content: '';
+  position: absolute;
+  top: 0; right: -8px;
+  width: 0; height: 0;
+  border-top: 8px solid var(--bubble-me);
+  border-right: 8px solid transparent;
+}
+.bubble.first-of-group.them::before {
+  content: '';
+  position: absolute;
+  top: 0; left: -8px;
+  width: 0; height: 0;
+  border-top: 8px solid var(--bubble-them);
+  border-left: 8px solid transparent;
+}
+
+/* Flash animation when clicking a quoted reply -> scroll + highlight target */
+.bubble.flash {
+  animation: flash-bubble 1.4s var(--ease);
+}
+@keyframes flash-bubble {
+  0% { box-shadow: 0 0 0 0 rgba(0, 168, 132, 0.6); }
+  25% { box-shadow: 0 0 0 8px rgba(0, 168, 132, 0.25); }
+  100% { box-shadow: var(--shadow-sm); }
+}
+
+/* Quoted block: clickable */
+.quoted { cursor: pointer; transition: background var(--dur-fast) var(--ease); }
+.quoted:hover { background: rgba(0, 0, 0, 0.3); }
+
+/* Compact time (grouped-middle): only the check icon, right-aligned, no padding */
+.time.time-compact {
+  display: inline-flex;
+  float: right;
+  margin-top: 2px;
+  opacity: 0.5;
+}
+
+/* Status icon colors */
+.check-clock .ico { color: var(--wa-check-sent); }
+.check-sent .ico { color: var(--wa-check-sent); }
+.check-delivered .ico { color: var(--wa-check-sent); }
+.check-read .ico { color: var(--wa-check-read); }
+
+/* Unread separator — single centered line like WA */
+.unread-sep {
+  display: flex;
+  justify-content: center;
+  margin: var(--space-6) 0 var(--space-5);
+  position: relative;
+}
+.unread-sep::before, .unread-sep::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--primary);
+  opacity: 0.35;
+  margin: auto 0;
+}
+.unread-sep span {
+  background: var(--surface-mid);
+  color: var(--primary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: var(--space-2) var(--space-5);
+  margin: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(0, 168, 132, 0.4);
+}
+
+/* Scroll-to-bottom floating button */
+.scroll-bottom {
+  position: absolute;
+  bottom: calc(var(--h-header) + var(--space-5));
+  right: var(--space-7);
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-mid);
+  color: var(--on-surface);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-md);
+  z-index: var(--z-hover);
+  transition: background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.scroll-bottom:hover { background: var(--surface-high); transform: translateY(-2px); }
+.scroll-bottom.hidden { display: none; }
+.scroll-bottom-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  background: var(--accent);
+  color: #000;
+  font-size: 10px;
+  font-weight: var(--fw-bold);
+  min-width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-2);
+}
+.scroll-bottom-badge.hidden { display: none; }
 .bubble .time {
   font-size: 10px;
   color: var(--on-surface-var);

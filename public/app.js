@@ -1081,12 +1081,17 @@ els.railNav.addEventListener('click', (e) => {
   for (const btn of els.railNav.querySelectorAll('.rail-btn')) btn.classList.remove('active');
   b.classList.add('active');
   state.view = b.dataset.view;
-  // For now only 'chats' is wired, other views show a placeholder.
-  if (state.view !== 'chats') {
-    alert(`Vue "${b.title}" bientot disponible.`);
+  if (state.view === 'starred') {
+    showStarredView();
+  } else if (state.view === 'archive') {
+    toast('Vue Archives: bientot disponible', 'info');
     document.querySelector('.rail-btn[data-view="chats"]').classList.add('active');
     b.classList.remove('active');
     state.view = 'chats';
+  } else {
+    // Chats: just show the current active chat (or empty state).
+    state.activeJid && openChat(state.activeJid);
+    if (!state.activeJid) showView(state.status === 'connected' ? 'empty' : 'pair');
   }
 });
 
@@ -1195,6 +1200,7 @@ document.addEventListener('keydown', (e) => {
     if (!document.getElementById('forward-modal').classList.contains('hidden')) closeForwardModal();
     else if (!document.getElementById('emoji-picker')?.classList.contains('hidden')) closeEmojiPicker();
     else if (!document.getElementById('attach-menu')?.classList.contains('hidden')) closeAttachMenu();
+    else if (!document.getElementById('info-panel')?.classList.contains('hidden')) closeInfoPanel();
     else if (state.replyTo) clearReply();
   }
 });
@@ -1799,6 +1805,236 @@ els.messages.addEventListener('scroll', () => {
     if (badge) badge.classList.add('hidden');
   }
 });
+
+// ==================== Right info panel ====================
+const infoPanel = document.getElementById('info-panel');
+const infoBody = document.getElementById('info-body');
+document.getElementById('info-close')?.addEventListener('click', closeInfoPanel);
+
+function openInfoPanel() {
+  if (!state.activeJid) return;
+  infoPanel.classList.remove('hidden');
+  document.body.classList.add('info-open');
+  renderInfoPanel();
+}
+
+function closeInfoPanel() {
+  infoPanel.classList.add('hidden');
+  document.body.classList.remove('info-open');
+}
+
+// Click on chat header (left area with avatar + name) opens the panel.
+document.querySelector('.chat-head-left')?.addEventListener('click', (e) => {
+  if (e.target.closest('button')) return;
+  openInfoPanel();
+});
+
+async function renderInfoPanel() {
+  const contact = state.contacts.find((c) => c.jid === state.activeJid);
+  if (!contact) return;
+  const isGroup = contact.kind === 'group' || contact.kind === 'community';
+  const label = labelForContact(contact) || formatJid(contact.jid);
+  const number = contact.resolved_pn ? formatJid(contact.resolved_pn) : (contact.jid.endsWith('@s.whatsapp.net') ? formatJid(contact.jid) : '');
+  const avatar = avatarHtml(contact.jid, label, contact.kind).replace('class="avatar"', 'class="avatar info-avatar"');
+  infoBody.innerHTML = `
+    <section class="info-section info-profile">
+      ${avatar.replace(/width:\s*48px;?\s*height:\s*48px;?/g, '')}
+      <div class="info-name">${escapeHtml(label)}</div>
+      ${number ? `<div class="info-sub">${escapeHtml(number)}</div>` : ''}
+      <div class="info-encrypt">\u{1F512} Chiffrement de bout en bout (par WhatsApp)</div>
+    </section>
+    ${isGroup ? renderGroupInfoShell() : ''}
+    <section class="info-section">
+      <div class="info-section-head">Media, liens et documents</div>
+      <div class="info-media-tabs" id="info-media-tabs">
+        <button class="info-media-tab active" data-kinds="image,video">Photos et videos</button>
+        <button class="info-media-tab" data-kinds="document">Documents</button>
+        <button class="info-media-tab" data-kinds="audio">Audio</button>
+      </div>
+      <div class="info-media-grid" id="info-media-grid">Chargement...</div>
+    </section>
+    <section class="info-section">
+      <div class="info-section-head">Messages favoris de ce chat</div>
+      <div id="info-starred-list" class="info-starred-list">Chargement...</div>
+    </section>
+    <section class="info-section info-actions">
+      <button class="info-action" data-act="rename">✏\u{FE0F} Renommer</button>
+      <button class="info-action" data-act="refresh">\u{1F504} Rafraichir metadata</button>
+      ${isGroup ? '<button class="info-action danger" data-act="exit">\u{1F6AA} Quitter le groupe</button>' : ''}
+    </section>
+  `;
+  // Wire media tabs
+  const tabs = document.getElementById('info-media-tabs');
+  tabs.addEventListener('click', (e) => {
+    const t = e.target.closest('.info-media-tab');
+    if (!t) return;
+    for (const b of tabs.querySelectorAll('.info-media-tab')) b.classList.remove('active');
+    t.classList.add('active');
+    loadInfoMedia(t.dataset.kinds);
+  });
+  // Wire actions
+  document.querySelectorAll('.info-action').forEach((b) => {
+    b.addEventListener('click', () => onInfoAction(b.dataset.act));
+  });
+  // Initial loads
+  loadInfoMedia('image,video');
+  loadInfoStarred(contact.jid);
+  if (isGroup) loadGroupInfo(contact.jid);
+}
+
+function renderGroupInfoShell() {
+  return `
+    <section class="info-section" id="info-group-section">
+      <div class="info-section-head">Groupe</div>
+      <div id="info-group-desc" class="info-group-desc"></div>
+      <div id="info-group-invite" class="info-group-invite"></div>
+      <div id="info-group-members" class="info-group-members"><div class="info-empty">Chargement des membres...</div></div>
+    </section>
+  `;
+}
+
+async function loadGroupInfo(jid) {
+  try {
+    const info = await api(`/api/chats/${encodeURIComponent(jid)}/group-info`);
+    const descEl = document.getElementById('info-group-desc');
+    const inviteEl = document.getElementById('info-group-invite');
+    const membersEl = document.getElementById('info-group-members');
+    if (!descEl) return;
+    descEl.innerHTML = info.description
+      ? `<div class="info-desc-body">${escapeHtml(info.description)}</div>`
+      : '<div class="info-empty">Aucune description</div>';
+    if (info.inviteCode) {
+      const url = `https://chat.whatsapp.com/${info.inviteCode}`;
+      inviteEl.innerHTML = `<div class="info-invite-row"><span class="info-invite-label">Lien d invitation</span><a class="info-invite-link" href="${url}" target="_blank" rel="noopener">${url}</a></div>`;
+    } else {
+      inviteEl.innerHTML = '';
+    }
+    const members = info.participants || [];
+    const header = `<div class="info-members-count">${members.length} participant${members.length > 1 ? 's' : ''}</div>`;
+    const rows = members.map((p) => {
+      const idForLabel = p.pn || p.jid;
+      const name = formatJid(idForLabel);
+      const avatarChar = (name || '?').slice(0, 2).toUpperCase();
+      const g = AVATAR_GRADIENTS[hashString(p.jid) % AVATAR_GRADIENTS.length];
+      const avatar = `<div class="info-member-avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]})">${escapeHtml(avatarChar)}</div>`;
+      const badge = p.admin === 'super' ? '<span class="info-admin super">Createur</span>'
+        : p.admin === 'admin' ? '<span class="info-admin">Admin</span>'
+        : '';
+      return `<div class="info-member-row">${avatar}<div class="info-member-main"><div class="info-member-name">${escapeHtml(name)}</div></div>${badge}</div>`;
+    }).join('');
+    membersEl.innerHTML = header + rows;
+  } catch (e) {
+    const membersEl = document.getElementById('info-group-members');
+    if (membersEl) membersEl.innerHTML = `<div class="info-empty">Erreur: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function loadInfoMedia(kinds) {
+  const grid = document.getElementById('info-media-grid');
+  if (!grid) return;
+  grid.innerHTML = '<div class="info-empty">Chargement...</div>';
+  try {
+    const rows = await api(`/api/chats/${encodeURIComponent(state.activeJid)}/media?kinds=${encodeURIComponent(kinds)}&limit=100`);
+    if (!rows.length) { grid.innerHTML = '<div class="info-empty">Aucun element</div>'; return; }
+    const kindsArr = kinds.split(',');
+    if (kindsArr.some((k) => k === 'image' || k === 'video')) {
+      grid.className = 'info-media-grid grid-thumbs';
+      grid.innerHTML = rows.filter((r) => r.media_path).map((r) => {
+        const src = '/' + r.media_path.replace(/\\/g, '/');
+        if (r.media_kind === 'image') return `<a class="thumb" href="${src}" target="_blank"><img src="${src}" loading="lazy" alt=""></a>`;
+        return `<a class="thumb thumb-video" href="${src}" target="_blank"><video src="${src}" preload="metadata" muted></video><span class="thumb-play">▶</span></a>`;
+      }).join('') || '<div class="info-empty">Aucun element</div>';
+    } else if (kinds === 'document') {
+      grid.className = 'info-media-grid';
+      grid.innerHTML = rows.filter((r) => r.media_path).map((r) => {
+        const src = '/' + r.media_path.replace(/\\/g, '/');
+        const name = (r.body || src.split('/').pop()).slice(0, 80);
+        return `<a class="info-doc-row" href="${src}" target="_blank" download>\u{1F4C4} <span class="info-doc-name">${escapeHtml(name)}</span><span class="info-doc-date">${new Date(r.ts).toLocaleDateString()}</span></a>`;
+      }).join('') || '<div class="info-empty">Aucun document</div>';
+    } else if (kinds === 'audio') {
+      grid.className = 'info-media-grid';
+      grid.innerHTML = rows.filter((r) => r.media_path).map((r) => {
+        const src = '/' + r.media_path.replace(/\\/g, '/');
+        return `<div class="info-audio-row"><audio controls preload="metadata" src="${src}"></audio><span class="info-audio-date">${new Date(r.ts).toLocaleDateString()}</span></div>`;
+      }).join('') || '<div class="info-empty">Aucun audio</div>';
+    }
+  } catch (e) {
+    grid.innerHTML = `<div class="info-empty">Erreur: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function loadInfoStarred(jid) {
+  const list = document.getElementById('info-starred-list');
+  if (!list) return;
+  try {
+    const all = await api('/api/starred');
+    const forThisChat = all.filter((m) => m.jid === jid).slice(0, 20);
+    if (!forThisChat.length) {
+      list.innerHTML = '<div class="info-empty">Aucun message favori</div>';
+      return;
+    }
+    list.innerHTML = forThisChat.map((m) => {
+      const t = new Date(m.ts).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+      const body = m.body ? escapeHtml(m.body).slice(0, 140) : (m.media_kind ? `[${m.media_kind}]` : '');
+      return `<div class="info-starred-row" data-msg-id="${escapeHtml(m.id)}"><div class="info-starred-body">${body}</div><div class="info-starred-meta">★ ${t}</div></div>`;
+    }).join('');
+  } catch (e) {
+    list.innerHTML = `<div class="info-empty">Erreur: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function onInfoAction(act) {
+  if (act === 'rename') els.rename.click();
+  else if (act === 'refresh') {
+    api(`/api/chats/${encodeURIComponent(state.activeJid)}/refresh-meta`, { method: 'POST' })
+      .then(() => { loadContacts(); toast('Metadata rafraichies', 'success'); })
+      .catch((e) => toast('Erreur: ' + e.message, 'error'));
+  } else if (act === 'exit') {
+    toast('Quitter le groupe: bientot', 'info');
+  }
+}
+
+// ==================== Starred view (rail nav) ====================
+async function showStarredView() {
+  state.view = 'starred';
+  closeInfoPanel();
+  showView('chat');
+  document.body.classList.add('chat-open');
+  els.chatName.textContent = 'Messages favoris';
+  els.chatJid.textContent = 'Tous les chats';
+  els.chatAvatar.innerHTML = window.icon('star', 22);
+  els.messages.innerHTML = '<div class="info-empty" style="padding:40px">Chargement...</div>';
+  try {
+    const rows = await api('/api/starred');
+    if (!rows.length) {
+      els.messages.innerHTML = '<div class="info-empty" style="padding:40px">Aucun message favori</div>';
+      return;
+    }
+    const byJid = new Map();
+    for (const m of rows) {
+      if (!byJid.has(m.jid)) byJid.set(m.jid, []);
+      byJid.get(m.jid).push(m);
+    }
+    const sections = [];
+    for (const [jid, msgs] of byJid) {
+      const contact = state.contacts.find((c) => c.jid === jid);
+      const label = contact ? labelForContact(contact) : formatJid(jid);
+      sections.push(`<div class="starred-group"><div class="starred-group-head">${escapeHtml(label)}</div>` +
+        msgs.map((m) => {
+          const t = new Date(m.ts).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+          const body = m.body ? escapeHtml(m.body).slice(0, 260) : (m.media_kind ? `[${m.media_kind}]` : '');
+          return `<div class="starred-item" data-jid="${escapeHtml(jid)}" data-id="${escapeHtml(m.id)}"><div class="starred-item-body">${body}</div><div class="starred-item-meta">★ ${t}</div></div>`;
+        }).join('') +
+        '</div>');
+    }
+    els.messages.innerHTML = sections.join('');
+    els.messages.querySelectorAll('.starred-item').forEach((row) => {
+      row.addEventListener('click', () => openChat(row.dataset.jid));
+    });
+  } catch (e) {
+    els.messages.innerHTML = `<div class="info-empty" style="padding:40px">Erreur: ${escapeHtml(e.message)}</div>`;
+  }
+}
 
 // Me avatar (deterministic from device id stored in localStorage, fallback 'moi')
 function initMeAvatar() {

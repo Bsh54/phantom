@@ -31,6 +31,7 @@ import {
   countMessagesForJid,
   listGroupJids,
   listMessagesMissingMedia,
+  listMessagesByKindForJid,
   countMessagesMissingMedia,
   setMessageMediaPath,
   DATA_DIR,
@@ -527,6 +528,34 @@ app.get<{ Params: { jid: string }; Querystring: { before?: string; limit?: strin
     }));
   },
 );
+
+// Media gallery for a single chat. Kinds is a comma-separated list, defaults to
+// 'image,video'. Returns stored messages (with media_path) sorted ts DESC.
+app.get<{ Params: { jid: string }; Querystring: { kinds?: string; limit?: string } }>(
+  '/api/chats/:jid/media',
+  async (req) => {
+    const kinds = (req.query.kinds ?? 'image,video').split(',').map((k) => k.trim()).filter(Boolean);
+    const limit = Math.min(Number(req.query.limit ?? 200), 500);
+    const rows = listMessagesByKindForJid(req.params.jid, kinds, limit);
+    return rows;
+  },
+);
+
+// Rich group info: subject, description, participants with admin role, invite
+// code when accessible. 404 for non-group, 503 when Baileys is not connected.
+app.get<{ Params: { jid: string } }>('/api/chats/:jid/group-info', async (req, reply) => {
+  const { jid } = req.params;
+  if (!jid.endsWith('@g.us')) return reply.code(404).send({ error: 'not a group' });
+  if (!wa.isConnected()) return reply.code(503).send({ error: 'not connected' });
+  const info = await wa.getGroupInfo(jid);
+  if (!info) return reply.code(404).send({ error: 'group not found' });
+  // Resolve @lid participants to phone numbers when known, for display.
+  const participantsResolved = info.participants.map((p) => ({
+    ...p,
+    pn: p.jid.endsWith('@lid') ? resolveLidToPn(p.jid) : null,
+  }));
+  return { ...info, participants: participantsResolved };
+});
 
 app.post<{ Params: { jid: string } }>('/api/chats/:jid/read', async (req) => {
   markRead(req.params.jid);

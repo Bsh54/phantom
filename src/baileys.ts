@@ -794,6 +794,43 @@ export class WaClient {
   // Pull fresh group metadata (subject, description, parent community) and
   // persist it so the sidebar labels communities correctly. Best-effort:
   // missing group or transient error returns false, never throws.
+  // Rich group info for the right-hand panel: subject, description,
+  // participants (with admin role), optional invite code (best-effort).
+  async getGroupInfo(jid: string): Promise<{
+    subject: string | null;
+    description: string | null;
+    owner: string | null;
+    creation: number | null;
+    participants: Array<{ jid: string; admin: 'super' | 'admin' | null }>;
+    inviteCode: string | null;
+  } | null> {
+    if (!this.sock) return null;
+    if (!jid.endsWith('@g.us')) return null;
+    try {
+      const meta = await this.sock.groupMetadata(jid);
+      const participants = (meta.participants || []).map((p: any) => ({
+        jid: p.id,
+        admin: p.admin === 'superadmin' ? 'super' as const
+          : p.admin === 'admin' ? 'admin' as const
+          : null,
+      }));
+      let inviteCode: string | null = null;
+      try {
+        inviteCode = await (this.sock as any).groupInviteCode(jid);
+      } catch { /* non-admin or endpoint unavailable */ }
+      return {
+        subject: meta.subject ?? null,
+        description: meta.desc ?? null,
+        owner: (meta as any).owner ?? null,
+        creation: typeof meta.creation === 'number' ? meta.creation : null,
+        participants,
+        inviteCode,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async refreshGroupMetadata(jid: string): Promise<boolean> {
     if (!this.sock) return false;
     if (!jid.endsWith('@g.us')) return false;

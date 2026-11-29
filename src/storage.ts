@@ -49,6 +49,36 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_jid_ts ON messages(jid, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_contacts_lastmsg ON contacts(last_msg_at DESC);
 CREATE INDEX IF NOT EXISTS idx_contacts_kind ON contacts(kind);
+
+CREATE TABLE IF NOT EXISTS reactions (
+  message_id TEXT NOT NULL,
+  participant TEXT NOT NULL,
+  emoji TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (message_id, participant)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reactions_msg ON reactions(message_id);
+
+CREATE TABLE IF NOT EXISTS lid_pn_map (
+  lid TEXT PRIMARY KEY,
+  pn TEXT NOT NULL,
+  learned_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lid_pn_pn ON lid_pn_map(pn);
+
+CREATE TABLE IF NOT EXISTS backfill_state (
+  jid TEXT PRIMARY KEY,
+  exhausted INTEGER NOT NULL DEFAULT 0,
+  last_fetch_at INTEGER,
+  pages_fetched INTEGER NOT NULL DEFAULT 0,
+  last_oldest_id TEXT,
+  last_oldest_ts INTEGER,
+  last_sync_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_backfill_exhausted ON backfill_state(exhausted);
 `);
 
 // Soft migration from the earlier schema without the new columns.
@@ -66,6 +96,17 @@ ensureColumn('contacts', 'parent_jid', 'TEXT');
 ensureColumn('contacts', 'description', 'TEXT');
 ensureColumn('messages', 'participant', 'TEXT');
 ensureColumn('messages', 'participant_name', 'TEXT');
+ensureColumn('messages', 'edited_at', 'INTEGER');
+ensureColumn('messages', 'deleted_at', 'INTEGER');
+ensureColumn('messages', 'deleted_scope', 'TEXT');
+ensureColumn('messages', 'starred', 'INTEGER', 'NOT NULL DEFAULT 0');
+// Serialized Baileys WAMessage.message proto (JSON), kept for on-demand media
+// re-download: holds mediaKey, directPath, fileEncSha256 etc that are required
+// to fetch the encrypted payload from WhatsApp's media servers.
+ensureColumn('messages', 'raw_message', 'TEXT');
+ensureColumn('messages', 'media_mimetype', 'TEXT');
+ensureColumn('messages', 'media_duration', 'INTEGER');
+ensureColumn('messages', 'media_size', 'INTEGER');
 
 export type ChatKind = 'dm' | 'group' | 'community' | 'newsletter';
 
@@ -81,6 +122,14 @@ export interface StoredMessage {
   media_path: string | null;
   quoted_id: string | null;
   status: string | null;
+  edited_at: number | null;
+  deleted_at: number | null;
+  deleted_scope: 'everyone' | 'me' | null;
+  starred: 0 | 1;
+  raw_message: string | null;
+  media_mimetype: string | null;
+  media_duration: number | null;
+  media_size: number | null;
 }
 
 export interface Contact {
@@ -97,8 +146,8 @@ export interface Contact {
 }
 
 const insertMsg = db.prepare(`
-  INSERT OR IGNORE INTO messages (id, jid, from_me, ts, participant, participant_name, body, media_kind, media_path, quoted_id, status)
-  VALUES (@id, @jid, @from_me, @ts, @participant, @participant_name, @body, @media_kind, @media_path, @quoted_id, @status)
+  INSERT OR IGNORE INTO messages (id, jid, from_me, ts, participant, participant_name, body, media_kind, media_path, quoted_id, status, raw_message, media_mimetype, media_duration, media_size)
+  VALUES (@id, @jid, @from_me, @ts, @participant, @participant_name, @body, @media_kind, @media_path, @quoted_id, @status, @raw_message, @media_mimetype, @media_duration, @media_size)
 `);
 
 const upsertContact = db.prepare(`
@@ -182,6 +231,10 @@ export interface RecordInput {
   push_name?: string | null;
   kind?: ChatKind;
   subject?: string | null;
+  raw_message?: string | null;
+  media_mimetype?: string | null;
+  media_duration?: number | null;
+  media_size?: number | null;
 }
 
 export function recordMessage(m: RecordInput): StoredMessage {
@@ -198,8 +251,32 @@ export function recordMessage(m: RecordInput): StoredMessage {
     media_path: m.media_path ?? null,
     quoted_id: m.quoted_id ?? null,
     status: m.from_me ? 'sent' : 'received',
+    edited_at: null,
+    deleted_at: null,
+    deleted_scope: null,
+    starred: 0,
+    raw_message: m.raw_message ?? null,
+    media_mimetype: m.media_mimetype ?? null,
+    media_duration: m.media_duration ?? null,
+    media_size: m.media_size ?? null,
   };
-  const info = insertMsg.run(row as any);
+  const info = insertMsg.run({
+    id: row.id,
+    jid: row.jid,
+    from_me: row.from_me,
+    ts: row.ts,
+    participant: row.participant,
+    participant_name: row.participant_name,
+    body: row.body,
+    media_kind: row.media_kind,
+    media_path: row.media_path,
+    quoted_id: row.quoted_id,
+    status: row.status,
+    raw_message: row.raw_message,
+    media_mimetype: row.media_mimetype,
+    media_duration: row.media_duration,
+    media_size: row.media_size,
+  } as any);
   if (info.changes === 0n || info.changes === 0) return row;
   upsertContact.run({
     jid: m.jid,
@@ -237,10 +314,222 @@ export function listContacts(limit = 200): Contact[] {
 }
 
 export function getMessages(jid: string, limit = 50, beforeTs?: number): StoredMessage[] {
+  // Tie-break on id so two messages with the same timestamp (common in groups
+  // when WhatsApp rounds to the second) stay in a deterministic order.
   const rows = beforeTs
-    ? db.prepare('SELECT * FROM messages WHERE jid = ? AND ts < ? ORDER BY ts DESC LIMIT ?').all(jid, beforeTs, limit)
-    : db.prepare('SELECT * FROM messages WHERE jid = ? ORDER BY ts DESC LIMIT ?').all(jid, limit);
+    ? db.prepare('SELECT * FROM messages WHERE jid = ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT ?').all(jid, beforeTs, limit)
+    : db.prepare('SELECT * FROM messages WHERE jid = ? ORDER BY ts DESC, id DESC LIMIT ?').all(jid, limit);
   return (rows as unknown as StoredMessage[]).reverse();
+}
+
+export function listGroupJids(): string[] {
+  const rows = db
+    .prepare("SELECT jid FROM contacts WHERE kind IN ('group','community') OR jid LIKE '%@g.us'")
+    .all() as Array<{ jid: string }>;
+  return rows.map((r) => r.jid);
+}
+
+// Pick the chats that likely have unread messages after a reconnect:
+// those with at least one recorded message and that were active in the last
+// N days (default 7). Ordered by recency so the fill walks the hot set first.
+export function listRecentChatsForGapFill(
+  sinceMs: number,
+  limit = 50,
+): Array<{ jid: string; last_msg_at: number; newest_id: string | null; newest_ts: number | null }> {
+  const rows = db.prepare(`
+    SELECT c.jid, c.last_msg_at,
+      (SELECT id FROM messages WHERE jid = c.jid ORDER BY ts DESC, id DESC LIMIT 1) AS newest_id,
+      (SELECT ts FROM messages WHERE jid = c.jid ORDER BY ts DESC, id DESC LIMIT 1) AS newest_ts
+    FROM contacts c
+    WHERE c.last_msg_at >= ?
+    ORDER BY c.last_msg_at DESC
+    LIMIT ?
+  `).all(sinceMs, limit) as unknown as Array<{ jid: string; last_msg_at: number; newest_id: string | null; newest_ts: number | null }>;
+  return rows;
+}
+
+// Append-only event log per day: reactions, edits, deletes, contact changes,
+// gap-fill summaries - everything that mutates state but is not a plain
+// message insert. Separate file so a corrupted DB can be rebuilt by replay.
+export function appendEventLog(event: Record<string, unknown>): void {
+  try {
+    const d = new Date();
+    const day = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    const dir = path.join(LOGS_DIR, '_events');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const line = JSON.stringify({ ts: Date.now(), iso: d.toISOString(), ...event });
+    fs.appendFileSync(path.join(dir, `${day}.ndjson`), line + '\n');
+  } catch (e) {
+    console.warn('[storage] event log failed:', (e as Error).message);
+  }
+}
+
+export function getMessageById(id: string): StoredMessage | null {
+  const row = db.prepare('SELECT * FROM messages WHERE id = ? LIMIT 1').get(id);
+  return (row as unknown as StoredMessage) ?? null;
+}
+
+export function getRawMessageById(id: string): string | null {
+  const row = db.prepare('SELECT raw_message FROM messages WHERE id = ?').get(id) as any;
+  return row?.raw_message ?? null;
+}
+
+export function getOldestMessage(jid: string): StoredMessage | null {
+  const row = db.prepare('SELECT * FROM messages WHERE jid = ? ORDER BY ts ASC LIMIT 1').get(jid);
+  return (row as unknown as StoredMessage) ?? null;
+}
+
+export function countMessagesForJid(jid: string): number {
+  const row = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE jid = ?').get(jid) as any;
+  return Number(row?.n ?? 0);
+}
+
+export function listAllChatJids(): Array<{ jid: string; last_msg_at: number }> {
+  return db
+    .prepare('SELECT jid, last_msg_at FROM contacts ORDER BY last_msg_at DESC')
+    .all() as unknown as Array<{ jid: string; last_msg_at: number }>;
+}
+
+export interface BackfillState {
+  jid: string;
+  exhausted: 0 | 1;
+  last_fetch_at: number | null;
+  pages_fetched: number;
+  last_oldest_id: string | null;
+  last_oldest_ts: number | null;
+  last_sync_id: string | null;
+}
+
+export function getBackfillState(jid: string): BackfillState | null {
+  const row = db.prepare('SELECT * FROM backfill_state WHERE jid = ?').get(jid);
+  return (row as unknown as BackfillState) ?? null;
+}
+
+export function upsertBackfillState(
+  jid: string,
+  patch: Partial<Omit<BackfillState, 'jid'>>,
+): void {
+  const prev = getBackfillState(jid);
+  const next: BackfillState = {
+    jid,
+    exhausted: (patch.exhausted ?? prev?.exhausted ?? 0) as 0 | 1,
+    last_fetch_at: patch.last_fetch_at ?? prev?.last_fetch_at ?? null,
+    pages_fetched: patch.pages_fetched ?? prev?.pages_fetched ?? 0,
+    last_oldest_id: patch.last_oldest_id ?? prev?.last_oldest_id ?? null,
+    last_oldest_ts: patch.last_oldest_ts ?? prev?.last_oldest_ts ?? null,
+    last_sync_id: patch.last_sync_id ?? prev?.last_sync_id ?? null,
+  };
+  db.prepare(`
+    INSERT INTO backfill_state (jid, exhausted, last_fetch_at, pages_fetched, last_oldest_id, last_oldest_ts, last_sync_id)
+    VALUES (@jid, @exhausted, @last_fetch_at, @pages_fetched, @last_oldest_id, @last_oldest_ts, @last_sync_id)
+    ON CONFLICT(jid) DO UPDATE SET
+      exhausted = excluded.exhausted,
+      last_fetch_at = excluded.last_fetch_at,
+      pages_fetched = excluded.pages_fetched,
+      last_oldest_id = excluded.last_oldest_id,
+      last_oldest_ts = excluded.last_oldest_ts,
+      last_sync_id = excluded.last_sync_id
+  `).run(next as any);
+}
+
+export function listBackfillState(): BackfillState[] {
+  return db
+    .prepare('SELECT * FROM backfill_state')
+    .all() as unknown as BackfillState[];
+}
+
+export function resetBackfillState(jid?: string): number {
+  if (jid) {
+    const r = db.prepare('DELETE FROM backfill_state WHERE jid = ?').run(jid);
+    return Number(r.changes ?? 0);
+  }
+  const r = db.prepare('DELETE FROM backfill_state').run();
+  return Number(r.changes ?? 0);
+}
+
+export function backfillStats(): {
+  total: number;
+  exhausted: number;
+  in_progress: number;
+  pages_total: number;
+} {
+  const row = db.prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN exhausted = 1 THEN 1 ELSE 0 END) AS exhausted,
+      SUM(CASE WHEN exhausted = 0 AND pages_fetched > 0 THEN 1 ELSE 0 END) AS in_progress,
+      SUM(pages_fetched) AS pages_total
+    FROM backfill_state
+  `).get() as any;
+  return {
+    total: Number(row.total ?? 0),
+    exhausted: Number(row.exhausted ?? 0),
+    in_progress: Number(row.in_progress ?? 0),
+    pages_total: Number(row.pages_total ?? 0),
+  };
+}
+
+export interface Reaction {
+  message_id: string;
+  participant: string;
+  emoji: string;
+  ts: number;
+}
+
+export function recordReaction(r: Reaction): void {
+  if (!r.emoji) {
+    db.prepare('DELETE FROM reactions WHERE message_id = ? AND participant = ?').run(r.message_id, r.participant);
+    return;
+  }
+  db.prepare(`
+    INSERT INTO reactions (message_id, participant, emoji, ts)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(message_id, participant) DO UPDATE SET
+      emoji = excluded.emoji,
+      ts = excluded.ts
+  `).run(r.message_id, r.participant, r.emoji, r.ts);
+}
+
+const storeLidStmt = db.prepare(`
+  INSERT INTO lid_pn_map (lid, pn, learned_at)
+  VALUES (?, ?, ?)
+  ON CONFLICT(lid) DO UPDATE SET
+    pn = excluded.pn,
+    learned_at = MAX(learned_at, excluded.learned_at)
+`);
+const resolveLidStmt = db.prepare('SELECT pn FROM lid_pn_map WHERE lid = ?');
+
+export function storeLidMapping(lid: string, pn: string): void {
+  if (!lid || !pn || !lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net')) return;
+  // Strip device suffix like "22997426540:0@s.whatsapp.net" -> "22997426540@s.whatsapp.net"
+  const normalized = pn.replace(/:\d+@s\.whatsapp\.net$/, '@s.whatsapp.net');
+  try { storeLidStmt.run(lid, normalized, Date.now()); } catch { /* ignore */ }
+}
+
+export function resolveLidToPn(jid: string | null | undefined): string | null {
+  if (!jid) return null;
+  if (!jid.endsWith('@lid')) return jid; // already a PN or other
+  const row = resolveLidStmt.get(jid) as unknown as { pn: string } | undefined;
+  return row?.pn ?? null;
+}
+
+export function listLidMappings(limit = 5000): Array<{ lid: string; pn: string; learned_at: number }> {
+  return db
+    .prepare('SELECT * FROM lid_pn_map ORDER BY learned_at DESC LIMIT ?')
+    .all(limit) as unknown as Array<{ lid: string; pn: string; learned_at: number }>;
+}
+
+export function getReactionsByMessage(messageIds: string[]): Record<string, Reaction[]> {
+  if (messageIds.length === 0) return {};
+  const placeholders = messageIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(`SELECT * FROM reactions WHERE message_id IN (${placeholders})`)
+    .all(...messageIds) as unknown as Reaction[];
+  const out: Record<string, Reaction[]> = {};
+  for (const r of rows) {
+    (out[r.message_id] ??= []).push(r);
+  }
+  return out;
 }
 
 export function markRead(jid: string): void {
@@ -255,12 +544,88 @@ export function setContactName(jid: string, name: string): void {
   `).run(jid, name);
 }
 
+// Lightweight upsert used when learning a contact from WhatsApp's own
+// contacts.upsert / contacts.update events: a notify name (pushName) or the
+// phonebook display name, without changing last_msg_at or unread.
+export function upsertContactIdentity(
+  jid: string,
+  fields: { pushName?: string | null; verifiedName?: string | null; notify?: string | null; name?: string | null },
+): void {
+  const push = fields.pushName ?? fields.notify ?? null;
+  const name = fields.name ?? fields.verifiedName ?? null;
+  db.prepare(`
+    INSERT INTO contacts (jid, name, push_name, last_msg_at, last_msg_preview, unread)
+    VALUES (?, ?, ?, 0, NULL, 0)
+    ON CONFLICT(jid) DO UPDATE SET
+      name = COALESCE(excluded.name, name),
+      push_name = COALESCE(excluded.push_name, push_name)
+  `).run(jid, name, push);
+}
+
 export function updateStatus(id: string, status: string): void {
   db.prepare('UPDATE messages SET status = ? WHERE id = ?').run(status, id);
 }
 
+export function updateMessageBody(id: string, newBody: string, editedAt: number): void {
+  db.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ?').run(newBody, editedAt, id);
+}
+
+export function markMessageDeleted(id: string, scope: 'everyone' | 'me', ts: number): void {
+  db.prepare('UPDATE messages SET deleted_at = ?, deleted_scope = ? WHERE id = ?').run(ts, scope, id);
+}
+
+export function setMessageStarred(id: string, starred: boolean): void {
+  db.prepare('UPDATE messages SET starred = ? WHERE id = ?').run(starred ? 1 : 0, id);
+}
+
+export function listStarred(limit = 200): StoredMessage[] {
+  return db
+    .prepare('SELECT * FROM messages WHERE starred = 1 ORDER BY ts DESC LIMIT ?')
+    .all(limit) as unknown as StoredMessage[];
+}
+
 export function setMessageMediaPath(id: string, mediaPath: string): void {
   db.prepare('UPDATE messages SET media_path = ? WHERE id = ?').run(mediaPath, id);
+}
+
+export function listMessagesMissingMedia(limit = 500): StoredMessage[] {
+  return db
+    .prepare(`
+      SELECT * FROM messages
+      WHERE media_kind IS NOT NULL
+        AND (media_path IS NULL OR media_path = '')
+        AND raw_message IS NOT NULL
+      ORDER BY ts DESC
+      LIMIT ?
+    `)
+    .all(limit) as unknown as StoredMessage[];
+}
+
+export function listMessagesByKindForJid(
+  jid: string,
+  kinds: string[],
+  limit = 200,
+): StoredMessage[] {
+  if (!kinds.length) return [];
+  const placeholders = kinds.map(() => '?').join(',');
+  const rows = db
+    .prepare(`
+      SELECT * FROM messages
+      WHERE jid = ? AND media_kind IN (${placeholders})
+      ORDER BY ts DESC
+      LIMIT ?
+    `)
+    .all(jid, ...kinds, limit) as unknown as StoredMessage[];
+  return rows;
+}
+
+export function countMessagesMissingMedia(): number {
+  const r = db.prepare(`
+    SELECT COUNT(*) AS n FROM messages
+    WHERE media_kind IS NOT NULL
+      AND (media_path IS NULL OR media_path = '')
+  `).get() as any;
+  return Number(r?.n ?? 0);
 }
 
 export function totals(): { contacts: number; messages: number } {

@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"secondary-fixed-dim":"#6cd9bc","on-primary-container":"#003427","on-primary":"#00382a","surface-container":"#172127","error-container":"#93000a","surface-tint":"#59dcb5","background":"#0a151a","tertiary-fixed-dim":"#70d2ff","on-background":"#d9e4ec","primary":"#59dcb5","surface-container-lowest":"#060f15","on-tertiary":"#003547","secondary-container":"#2ba287","primary-container":"#00a884","secondary":"#6cd9bc","on-primary-fixed-variant":"#00513e","surface-container-highest":"#2c363d","inverse-surface":"#d9e4ec","on-secondary-fixed-variant":"#005141","on-error":"#690005","primary-fixed":"#79f9d0","on-primary-fixed":"#002117","surface-container-high":"#212b32","inverse-on-surface":"#283238","inverse-primary":"#006b53","surface-variant":"#2c363d","tertiary-container":"#2a9fcc","surface-dim":"#0a151a","on-error-container":"#ffdad6","on-secondary-container":"#003026","secondary-fixed":"#89f6d7","error":"#ffb4ab","tertiary":"#70d2ff","primary-fixed-dim":"#59dcb5","surface-bright":"#303b41","on-tertiary-fixed-variant":"#004d66","on-surface":"#d9e4ec","outline":"#86948d","tertiary-fixed":"#c0e8ff","on-surface-variant":"#bccac2","surface":"#0a151a","surface-container-low":"#131d23","on-secondary":"#00382c","on-secondary-fixed":"#002019","outline-variant":"#3d4a44","on-tertiary-container":"#003143","on-tertiary-fixed":"#001e2b"},borderRadius:{DEFAULT:"0.25rem",lg:"0.5rem",xl:"0.75rem",full:"9999px"},spacing:{"space-xs":"0.25rem","space-md":"0.75rem","space-sm":"0.5rem","space-lg":"1rem",gutter:"0rem",margin:"0rem","space-xl":"1.5rem"},fontFamily:{"headline-md":["Inter"],"body-md":["Inter"],"body-sm":["Inter"],"headline-lg":["Inter"],"headline-sm":["Inter"],"body-lg":["Inter"],"label-md":["Inter"],"label-sm":["Inter"]},fontSize:{"headline-md":["1.125rem",{lineHeight:"1.375rem",fontWeight:"500"}],"body-md":["0.875rem",{lineHeight:"1.1875rem",fontWeight:"400"}],"body-sm":["0.8125rem",{lineHeight:"1.0625rem",fontWeight:"400"}],"headline-lg":["1.25rem",{lineHeight:"1.5rem",fontWeight:"600"}],"headline-sm":["1rem",{lineHeight:"1.25rem",fontWeight:"500"}],"body-lg":["0.9375rem",{lineHeight:"1.25rem",fontWeight:"400"}],"label-md":["0.75rem",{lineHeight:"0.9375rem",letterSpacing:"0.01em",fontWeight:"500"}],"label-sm":["0.6875rem",{lineHeight:"0.875rem",fontWeight:"400"}]}}}};</script></head><body class="bg-surface text-on-surface font-body-md text-body-md select-none antialiased"><aside class="fixed left-0 top-0 h-full w-16 bg-surface-container-lowest z-50 flex flex-col justify-between items-center py-space-md"><div class="flex flex-col items-center gap-space-lg w-full"><div class="w-10 h-10 rounded-full bg-primary-container flex items-center justify-center text-on-primary-container font-headline-sm text-headline-sm font-semibold"><span class="material-symbols-outlined text-[22px]">chat</span></div><nav class="flex flex-col items-center gap-space-sm w-full px-space-xs" data-active-classes="bg-surface-container-highest text-primary rounded-lg"><a aria-current="page" class="w-12 h-12 flex items-center justify-center transition-colors bg-surface-container-highest text-primary rounded-lg" data-path="chats" href="#" title="Chats"><span class="material-symbols-outlined text-[24px]">chat_bubble</span></a><a class="w-12 h-12 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="status" href="#" title="Status"><span class="material-symbols-outlined text-[24px]">motion_photos_on</span></a><a class="w-12 h-12 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="channels" href="#" title="Channels"><span class="material-symbols-outlined text-[24px]">hub</span></a><a class="w-12 h-12 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="calls" href="#" title="Calls"><span class="material-symbols-outlined text-[24px]">call</span></a></nav></div><div class="flex flex-col items-center gap-space-md w-full px-space-xs"><a class="w-12 h-12 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="starred-messages" href="#" title="Starred"><span class="material-symbols-outlined text-[24px]">star</span></a><a class="w-12 h-12 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="settings" href="#" title="Settings"><span class="material-symbols-outlined text-[24px]">settings</span></a><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></aside><div class="pl-16"><header class="fixed top-0 left-16 right-0 h-14 bg-surface-container-lowest z-40 flex items-center justify-between px-space-lg"><div class="flex items-center gap-space-md"><span class="text-label-md font-label-md text-on-surface-variant uppercase tracking-wider">WhatsApp Desktop</span></div><div class="flex items-center gap-space-lg"><nav class="hidden md:flex items-center gap-space-lg" data-active-classes="text-primary font-headline-sm"><a aria-current="page" class="transition-colors text-primary font-headline-sm" data-path="chats" href="#">Chats</a><a class="text-body-sm font-body-sm text-on-surface-variant hover:text-on-surface transition-colors" data-path="status" href="#">Updates</a><a class="text-body-sm font-body-sm text-on-surface-variant hover:text-on-surface transition-colors" data-path="channels" href="#">Communities</a><a class="text-body-sm font-body-sm text-on-surface-variant hover:text-on-surface transition-colors" data-path="settings" href="#">Preferences</a></nav><div class="flex items-center gap-space-xs"><button aria-label="Minimize window" class="w-7 h-7 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface rounded" type="button"><span class="material-symbols-outlined text-[16px]">minimize</span></button><button aria-label="Maximize window" class="w-7 h-7 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface rounded" type="button"><span class="material-symbols-outlined text-[14px]">crop_square</span></button><button aria-label="Close window" class="w-7 h-7 flex items-center justify-center text-on-surface-variant hover:bg-error-container hover:text-on-error rounded" type="button"><span class="material-symbols-outlined text-[16px]">close</span></button></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="relative pt-14 w-full bg-surface"><div class="flex flex-col w-full h-[calc(100vh-3.5rem)] overflow-hidden font-body-md text-on-surface bg-surface select-none">
+<div class="flex flex-row w-full h-full overflow-hidden">
+<!-- 1. LEFT NAVIGATION RAIL (64px) -->
+<aside class="w-16 bg-surface-container-lowest flex flex-col justify-between items-center py-space-md shrink-0 z-20">
+<!-- Top Rail Stack -->
+<div class="flex flex-col items-center gap-space-xs w-full">
+<!-- Brand Mark (PHANTOM Ghost/Minimal glyph) -->
+<div class="w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center mb-space-sm cursor-pointer group" title="PHANTOM Desktop">
+<div class="w-7 h-7 rounded-full bg-primary-container flex items-center justify-center text-on-primary-container">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;">graphic_eq</span>
+</div>
+</div>
+<!-- Navigation Buttons -->
+<button class="w-10 h-10 rounded-lg flex items-center justify-center bg-primary-container/20 text-primary relative transition-colors" title="Discussions" type="button">
+<span class="material-symbols-outlined text-[22px]" style="font-variation-settings: 'FILL' 1;">chat</span>
+<span class="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary ring-2 ring-surface-container-lowest"></span>
+</button>
+<button class="w-10 h-10 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Statut" type="button">
+<span class="material-symbols-outlined text-[22px]">motion_photos_on</span>
+</button>
+<button class="w-10 h-10 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Appels" type="button">
+<span class="material-symbols-outlined text-[22px]">call</span>
+</button>
+<button class="w-10 h-10 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Communautés" type="button">
+<span class="material-symbols-outlined text-[22px]">groups</span>
+</button>
+<button class="w-10 h-10 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Messages importants" type="button">
+<span class="material-symbols-outlined text-[22px]">star</span>
+</button>
+</div>
+<!-- Bottom Rail Stack -->
+<div class="flex flex-col items-center gap-space-md w-full">
+<button class="w-10 h-10 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Paramètres" type="button">
+<span class="material-symbols-outlined text-[22px]">settings</span>
+</button>
+<div class="relative w-9 h-9 rounded-full overflow-hidden cursor-pointer ring-1 ring-outline/30" title="Votre profil">
+<img class="w-full h-full object-cover" data-alt="Portrait of an elegant creative director against a neutral dark backdrop with soft studio illumination, authentic avatar profile" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDjjYzHcXgs3saNICvNsONcYnbcNu3Mafs-htqrjNIxjzJtweUwbjRbnDKeSDnDsSvePIcsuxW-PD37QvgXh53qnCDJHlkYCn3hg6COKFT8NyeAOdMChWEyju17e0-5zs0G6wdMENzO7Eq_-Na2wd98jejc0ozs8zfmxIuwIXcP5BtUK5KtGsvfs07W-UYlAVBnyXk8mv-iquoq99d37-VYOtOz3HHDQViawwecMzI"/>
+</div>
+</div>
+</aside>
+<!-- 2. CONVERSATION SIDEBAR (400px) -->
+<section class="w-[400px] bg-surface-container-lowest flex flex-col shrink-0 h-full overflow-hidden">
+<!-- Header -->
+<div class="h-[65px] px-space-lg flex items-center justify-between bg-surface-container-lowest shrink-0">
+<div class="flex items-center gap-space-sm">
+<span class="font-headline-lg text-headline-lg font-bold tracking-tight text-on-surface">PHANTOM</span>
+<span class="font-label-sm text-label-sm text-primary uppercase tracking-widest px-1.5 py-0.5 rounded bg-surface-container-high font-semibold">Pro</span>
+</div>
+<div class="flex items-center gap-space-xs text-outline">
+<button aria-label="Nouvelle discussion" class="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-surface-container-high hover:text-on-surface transition-colors" type="button">
+<span class="material-symbols-outlined text-[20px]">edit_square</span>
+</button>
+<button aria-label="Menu" class="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-surface-container-high hover:text-on-surface transition-colors" type="button">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+</div>
+</div>
+<!-- Search & Filters -->
+<div class="px-space-md pb-space-sm bg-surface-container-lowest flex flex-col gap-space-sm shrink-0">
+<!-- Search field -->
+<div class="w-full bg-surface-container-high rounded-lg px-space-md py-1.5 flex items-center gap-space-md text-outline">
+<span class="material-symbols-outlined text-[18px]">search</span>
+<input class="bg-transparent text-body-sm font-body-sm text-on-surface placeholder:text-outline w-full outline-none" placeholder="Rechercher ou démarrer une discussion" type="text"/>
+<button aria-label="Filtrer discussions" class="hover:text-on-surface transition-colors" type="button">
+<span class="material-symbols-outlined text-[18px]">filter_list</span>
+</button>
+</div>
+<!-- Filter chips -->
+<div class="flex items-center gap-space-xs overflow-x-auto text-label-md font-label-md py-0.5">
+<button class="bg-primary-container/30 text-primary px-3 py-1 rounded-full font-medium whitespace-nowrap" type="button">Tous</button>
+<button class="bg-surface-container-high text-outline hover:text-on-surface hover:bg-surface-container-highest px-3 py-1 rounded-full transition-colors whitespace-nowrap" type="button">Non lus</button>
+<button class="bg-surface-container-high text-outline hover:text-on-surface hover:bg-surface-container-highest px-3 py-1 rounded-full transition-colors whitespace-nowrap" type="button">Favoris</button>
+<button class="bg-surface-container-high text-outline hover:text-on-surface hover:bg-surface-container-highest px-3 py-1 rounded-full transition-colors whitespace-nowrap" type="button">Groupes</button>
+</div>
+</div>
+<!-- Archived Row -->
+<div class="px-space-lg py-2.5 flex items-center justify-between text-body-sm font-body-sm text-outline hover:bg-surface-container-high/60 cursor-pointer shrink-0 transition-colors">
+<div class="flex items-center gap-space-lg">
+<span class="material-symbols-outlined text-[20px] text-primary">archive</span>
+<span class="text-on-surface font-medium">Archivées</span>
+</div>
+<span class="text-label-sm font-label-sm text-outline">3</span>
+</div>
+<!-- Conversation List (10 rows) -->
+<div class="flex-1 overflow-y-auto flex flex-col">
+<!-- Row 1: Active Conversation (Aline D.) -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md bg-surface-container-highest/70 cursor-pointer relative">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-primary"></div>
+<div class="relative w-12 h-12 rounded-full overflow-hidden shrink-0">
+<img class="w-full h-full object-cover" data-alt="Close-up portrait of Aline, a stylish Parisian woman with subtle smile, soft natural lighting and warm tones, authentic contemporary portrait" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCYEyoOZckh2k9oM1b_2WvAlqEPM3MBvqHRH2Jj8atPbgr0a0IX-12E89trim5HijFeKQw3eHkDPfpMdE8Zh491V-_pMatNW5kVTkJY3EduFjejB2SWFhFA-vnM0XOvAQi3HPIwi87zBuTcyg3DEAkX8fMWAhB3qtyqnjW9kYDlo3XUZ6rILm0psrvd7_-BkxInYZkUZZOKR-08GhaHEirGgqZT54d7bMRzK5VOTnw"/>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Aline D.</span>
+<span class="font-label-sm text-label-sm text-primary font-medium">11:42</span>
+</div>
+<div class="flex items-center justify-between gap-space-xs">
+<span class="font-body-sm text-body-sm text-on-surface-variant truncate">On se voit demain au bureau ?</span>
+<span class="px-1.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label-sm text-label-sm font-bold shrink-0">2</span>
+</div>
+</div>
+</div>
+<!-- Row 2: Studio Projet Nova -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full bg-secondary-container flex items-center justify-center text-on-secondary-container shrink-0">
+<span class="material-symbols-outlined text-[24px]">view_in_ar</span>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Studio Projet Nova</span>
+<span class="font-label-sm text-label-sm text-primary font-medium">11:30</span>
+</div>
+<div class="flex items-center justify-between gap-space-xs">
+<span class="font-body-sm text-body-sm text-on-surface-variant truncate">Alex : le nouveau design est prêt</span>
+<span class="px-1.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label-sm text-label-sm font-bold shrink-0">3</span>
+</div>
+</div>
+</div>
+<!-- Row 3: Ma sœur -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full overflow-hidden shrink-0">
+<img class="w-full h-full object-cover" data-alt="Portrait photo of a young woman with natural curls, smiling softly outdoors in daylight, friendly expression" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBVM8C1QEUSazhhfV1rfOIuLZVoSB3LhYxrQs9dJk65aWknsE3wvmRjgFfx3VRi1gUKhKTprF05DiBNTfpGqL5OCoHE9lmwYORJM9ilYXtTvAQOUpTk5CB9oEff78ydsiP7x8nt_kiR0FevQ9VI3cJg-tbHwfH2B4AZeHlXkDTiwC2IRWtXvsVDqBpFHKo4BuW-L8uJcLtCoPAq4zT1N81R05138BeDqNxtdccsqiQ"/>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Ma sœur</span>
+<span class="font-label-sm text-label-sm text-outline">10:58</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-tertiary">done_all</span>
+<span class="material-symbols-outlined text-[15px] text-outline">description</span>
+<span class="font-body-sm text-body-sm text-outline truncate">Document.pdf</span>
+</div>
+</div>
+</div>
+<!-- Row 4: Maman -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full overflow-hidden shrink-0">
+<img class="w-full h-full object-cover" data-alt="Portrait of an affectionate middle-aged mother smiling warmly, outdoor morning garden ambiance" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDcIQZ5cWYIVBrK3VQJwS06bAIjnBzCZuyJKgIbJriRarMQoi88uLmNptTf3E8Inyk42fhTfxn95qBxO27-LeCiPTUdqWDxtRAm-OPH6JHbv6Sk0ru1Vcmz1tNtHy7fVTvnScQO7mNu2ly59JC8jEbjrYl1q7SpTfGxGeqV3qMISH3H8Bjf9eQhOuwPc9KKBX-Flaslan30H06GOKfnQD-PvgWzWtYgP14Dp-ddhjw"/>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Maman</span>
+<span class="font-label-sm text-label-sm text-outline">10:24</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-tertiary">done_all</span>
+<span class="font-body-sm text-body-sm text-outline truncate">Tu as bien reçu les photos ?</span>
+</div>
+</div>
+</div>
+<!-- Row 5: Famille -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full bg-surface-container-high flex items-center justify-center text-outline shrink-0">
+<span class="material-symbols-outlined text-[24px]">diversity_1</span>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Famille</span>
+<span class="font-label-sm text-label-sm text-outline">Hier</span>
+</div>
+<span class="font-body-sm text-body-sm text-outline truncate">Papa : on se retrouve dimanche</span>
+</div>
+</div>
+<!-- Row 6: Cédric -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full overflow-hidden shrink-0">
+<img class="w-full h-full object-cover" data-alt="Modern handsome young man wearing minimalist spectacles and dark turtleneck sweater, clean background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDi1PXG1eBqTK_dwnHa6ZPQ0SUtAXDnqlVL2IKkSyNSDv1okgwCzyJObPCgj1vzIwvLNEIGv8KpxerBZaXVgA0ntX1PHtVO6WaFSND5Yke4VX_52ThfphTSyljgRKuQmZd1q6EJMTRKmA4GwC6RJzi0wKL8QdK8ykPwcvOT9lJ5loAjMHSJCBJJz31qdEq85TcL7EEXTFfIz1t1krb8nT2k8nsip5PcmB7mrFTOaiQ"/>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Cédric</span>
+<span class="font-label-sm text-label-sm text-outline">Hier</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-tertiary">done_all</span>
+<span class="font-body-sm text-body-sm text-outline truncate">Je te confirme ça ce soir</span>
+</div>
+</div>
+</div>
+<!-- Row 7: Dev Africa Community -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full bg-surface-container-highest flex items-center justify-center text-primary shrink-0">
+<span class="material-symbols-outlined text-[22px]">terminal</span>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Dev Africa Community</span>
+<span class="font-label-sm text-label-sm text-outline">Mardi</span>
+</div>
+<span class="font-body-sm text-body-sm text-outline truncate">Rachid : réunion demain à 10h</span>
+</div>
+</div>
+<!-- Row 8: Sarah -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full overflow-hidden shrink-0">
+<img class="w-full h-full object-cover" data-alt="Casual headshot of Sarah with hair tied up, cheerful expression, natural cafe environment blur in background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDcvjh1s8Sq9rpvd21CxCaCCAFbUPyQgNZg6XF55xwKChbh2C0ze0kQrMAoStJnyw2_lCsAcS2rwNtP9BMYcKQPEop9S0lDLcv2SweCsp01TqxMFGE6RitT8r6oVz4zFZMCVyJVvilcJSBHLs3vXcppQ-oDYtDUKS1U3JCW5gx8DJlalLMHPsk2VGlbptXSor_wqwQk13iSuxEMCL_jW6_4rjoY-pMwC9sMg1QfEDM"/>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Sarah</span>
+<span class="font-label-sm text-label-sm text-outline">Mardi</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">check</span>
+<span class="font-body-sm text-body-sm text-outline truncate">Merci beaucoup !</span>
+</div>
+</div>
+</div>
+<!-- Row 9: Équipe Projet -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full bg-surface-container-high flex items-center justify-center text-secondary shrink-0">
+<span class="material-symbols-outlined text-[24px]">business_center</span>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Équipe Projet</span>
+<span class="font-label-sm text-label-sm text-outline">Lundi</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">photo_camera</span>
+<span class="font-body-sm text-body-sm text-outline truncate">Vous avez partagé une photo</span>
+</div>
+</div>
+</div>
+<!-- Row 10: Jean -->
+<div class="h-[72px] px-space-lg flex items-center gap-space-md hover:bg-surface-container-high/40 cursor-pointer transition-colors">
+<div class="w-12 h-12 rounded-full overflow-hidden shrink-0">
+<img class="w-full h-full object-cover" data-alt="Portrait photo of a French designer man with trimmed beard and friendly neutral gaze against architecture office background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuD2EXTqKk-MaBo6KUjwQ-wiqXjIrt7z7fVMdrsSj1sX0dkhF0xXL94cBF1UWbf4IkEcDkbub7YSKkg4J2i79RqtvYSOm6AAcdQIV2lAN-3w-TQo3EeI8_R5XlBokhbHCqn-2gyircQ7zIC7EAR-N4Z22I8BD7kSgkYE9idfbGQp4SwBD1qTPkjsydZ7c07Vxw0t7_lj8fi_hKJ5edsGsiNMLTVvoAqfHFJDZbrMwHk"/>
+</div>
+<div class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm font-medium text-on-surface truncate">Jean</span>
+<span class="font-label-sm text-label-sm text-outline">Lundi</span>
+</div>
+<span class="font-body-sm text-body-sm text-outline truncate">D'accord, à tout à l'heure.</span>
+</div>
+</div>
+</div>
+</section>
+<!-- 3. MAIN ACTIVE CONVERSATION PANEL -->
+<main class="flex-1 flex flex-col h-full bg-surface relative overflow-hidden">
+<!-- Top Conversation Header -->
+<header class="h-[65px] bg-surface-container-high px-space-lg flex items-center justify-between shrink-0 z-10">
+<div class="flex items-center gap-space-md cursor-pointer">
+<div class="relative w-11 h-11 rounded-full overflow-hidden shrink-0">
+<img class="w-full h-full object-cover" data-alt="Aline D. close-up avatar in header view, sophisticated stylish smiling woman in dark tone setting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCLHFpPrEi_fSblF5EI-L_udpVGd0sFdQaIM9BGd1MebvysPZkwFbqhcHsWxIZqnJTj3vQrVMgoerJiwufTZwqTEWoiktWmeyMJFnMyAuUq1MeUfGCdc0x6bR6i6CI0diwQIdWXwA61wyRhy_uJipk01DoZoxRFzspD40WzAGcujkamfVk_Dw_epbqg8DyzNjWzQQyu9AqLMGueOMwGaFAKY1pWDbPpjhehz-52qtU"/>
+</div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm font-semibold text-on-surface leading-tight">Aline D.</span>
+<span class="font-label-md text-label-md text-primary font-medium">en ligne</span>
+</div>
+</div>
+<!-- Top Right Actions -->
+<div class="flex items-center gap-space-lg text-outline">
+<button aria-label="Appel vidéo" class="hover:text-on-surface transition-colors" type="button">
+<span class="material-symbols-outlined text-[22px]">videocam</span>
+</button>
+<button aria-label="Appel vocal" class="hover:text-on-surface transition-colors" type="button">
+<span class="material-symbols-outlined text-[20px]">call</span>
+</button>
+<div class="w-[1px] h-5 bg-surface-container-highest"></div>
+<button aria-label="Rechercher dans la discussion" class="hover:text-on-surface transition-colors" type="button">
+<span class="material-symbols-outlined text-[20px]">search</span>
+</button>
+<button aria-label="Plus d'options" class="hover:text-on-surface transition-colors" type="button">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+</div>
+</header>
+<!-- Chat Wallpaper & Messages Viewport -->
+<div class="flex-1 overflow-y-auto px-16 py-space-lg flex flex-col justify-end space-y-space-md relative">
+<!-- WhatsApp Authenticity Doodle Ambient Layer -->
+<div class="absolute inset-0 pointer-events-none opacity-[0.035] bg-[radial-gradient(#59dcb5_1px,transparent_1px)] [background-size:20px_20px]"></div>
+<!-- Date Pill -->
+<div class="flex justify-center mb-space-sm z-0">
+<div class="bg-surface-container-low text-outline font-label-md text-label-md font-semibold uppercase tracking-wider px-3.5 py-1 rounded-md shadow-sm">
+            AUJOURD'HUI
+          </div>
+</div>
+<!-- Message 1 (RECEIVED) -->
+<div class="flex flex-col items-start z-0">
+<div class="bg-surface-container-high text-on-surface rounded-xl rounded-tl-none py-2 px-3.5 max-w-[65%] shadow-sm">
+<p class="font-body-md text-body-md inline">Salut ! Tu as regardé la spécification ? J'aimerais avoir ton retour avant demain.</p>
+<span class="float-right ml-3 mt-1.5 text-outline font-label-sm text-label-sm select-none">11:38</span>
+</div>
+</div>
+<!-- Message 2 (SENT) -->
+<div class="flex flex-col items-end z-0">
+<div class="bg-on-primary-fixed-variant text-on-surface rounded-xl rounded-tr-none py-2 px-3.5 max-w-[65%] shadow-sm">
+<p class="font-body-md text-body-md inline">Oui, je viens de terminer la première partie. Je regarde le reste ce soir.</p>
+<div class="float-right ml-3 mt-1.5 flex items-center gap-1 select-none">
+<span class="text-on-surface-variant font-label-sm text-label-sm">11:40</span>
+<span class="material-symbols-outlined text-[15px] text-tertiary">done_all</span>
+</div>
+</div>
+</div>
+<!-- Message 3 (RECEIVED) -->
+<div class="flex flex-col items-start z-0">
+<div class="bg-surface-container-high text-on-surface rounded-xl rounded-tl-none py-2 px-3.5 max-w-[65%] shadow-sm">
+<p class="font-body-md text-body-md inline">Parfait, merci !</p>
+<span class="float-right ml-3 mt-1.5 text-outline font-label-sm text-label-sm select-none">11:41</span>
+</div>
+</div>
+<!-- Message 4 (RECEIVED WITH ATTACHED IMAGE + REACTION) -->
+<div class="flex flex-col items-start z-0 relative">
+<div class="bg-surface-container-high text-on-surface rounded-xl rounded-tl-none p-1.5 max-w-[340px] shadow-sm">
+<div class="rounded-lg overflow-hidden bg-surface-container-lowest">
+<img class="w-full h-[180px] object-cover" data-alt="High-fidelity dark mode mobile app interface wireframe showing clean charts, emerald accent typography, and card modules on a deep graphite screen" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBBoQnusICYoU1kK-b-M67HhkwfyEg9ggvh9Z1LPIxFPwOGVvuk1sN_6TW5agj3xfY6CqLoKh5yq9VqBZ4dWQQTQHtZ0UpfhWJOBAw9YS-sLPCqLKFpv1BDFzNUjZjoCIks2Ebzbv7Rg9QsswNF5vWYFNn_nt8iFfqxCZ_KGVnaSBRV9AgFrypkOLRYewVCmtCrQaa3kC61Xk02bg9grMLgrskxQD44jFryCpxscvo"/>
+</div>
+<div class="px-2 pt-2 pb-1 flex items-baseline justify-between">
+<p class="font-body-md text-body-md text-on-surface">Voici le nouveau design.</p>
+<span class="ml-3 text-outline font-label-sm text-label-sm select-none">11:42</span>
+</div>
+</div>
+<!-- Reaction Badge -->
+<div class="mt-[-10px] ml-4 bg-surface-container-high text-on-surface px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md z-10">
+<span class="text-xs">👍</span>
+<span class="font-label-sm text-label-sm font-semibold text-outline">1</span>
+</div>
+</div>
+<!-- Message 5 (SENT) -->
+<div class="flex flex-col items-end z-0">
+<div class="bg-on-primary-fixed-variant text-on-surface rounded-xl rounded-tr-none py-2 px-3.5 max-w-[65%] shadow-sm">
+<p class="font-body-md text-body-md inline">Le rendu est vraiment intéressant. On peut garder cette direction.</p>
+<div class="float-right ml-3 mt-1.5 flex items-center gap-1 select-none">
+<span class="text-on-surface-variant font-label-sm text-label-sm">11:43</span>
+<span class="material-symbols-outlined text-[15px] text-tertiary">done_all</span>
+</div>
+</div>
+</div>
+<!-- Message 6 (RECEIVED) -->
+<div class="flex flex-col items-start z-0">
+<div class="bg-surface-container-high text-on-surface rounded-xl rounded-tl-none py-2 px-3.5 max-w-[65%] shadow-sm">
+<p class="font-body-md text-body-md inline">Super ! Je vais préparer la suite.</p>
+<span class="float-right ml-3 mt-1.5 text-outline font-label-sm text-label-sm select-none">11:44</span>
+</div>
+</div>
+</div>
+<!-- Message Composer Bar -->
+<footer class="h-[76px] bg-surface-container-high px-space-lg flex items-center gap-space-md shrink-0 z-10">
+<!-- Attachment and Emoji Triggers -->
+<div class="flex items-center gap-space-sm text-outline">
+<button aria-label="Joindre un fichier" class="hover:text-on-surface transition-colors p-1" type="button">
+<span class="material-symbols-outlined text-[24px]">attach_file</span>
+</button>
+<button aria-label="Choisir un emoji" class="hover:text-on-surface transition-colors p-1" type="button">
+<span class="material-symbols-outlined text-[24px]">sentiment_satisfied</span>
+</button>
+</div>
+<!-- Central Input Area -->
+<div class="flex-1 bg-surface-container-highest rounded-lg h-11 px-space-lg flex items-center">
+<input class="bg-transparent font-body-md text-body-md text-on-surface placeholder:text-outline w-full outline-none" placeholder="Saisissez un message" type="text"/>
+</div>
+<!-- Voice Note / Send Trigger -->
+<button aria-label="Enregistrer note vocale" class="w-10 h-10 rounded-full flex items-center justify-center text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors" type="button">
+<span class="material-symbols-outlined text-[22px]">mic</span>
+</button>
+</footer>
+</main>
+</div>
+</div></main></div></body></html>

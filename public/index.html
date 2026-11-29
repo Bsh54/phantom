@@ -6,7 +6,7 @@
   <title>Phantom</title>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261129-v5" />
+  <link rel="stylesheet" href="/styles.css?v=20261129-v6" />
 </head>
 <body>
 
@@ -68,7 +68,7 @@
     <div id="chat-list" class="chat-list"></div>
   </section>
 
-  <!-- ===== MAIN ===== -->
+  <!-- ===== MAIN + optional right panel ===== -->
   <main id="main" class="main">
 
     <div id="empty" class="empty">
@@ -140,6 +140,15 @@
       </footer>
     </section>
   </main>
+
+  <!-- ===== RIGHT INFO PANEL (contact / group) ===== -->
+  <aside id="info-panel" class="info-panel hidden" aria-label="Infos conversation">
+    <header class="info-head">
+      <button id="info-close" class="icon-btn" title="Fermer"><i data-icon="close"></i></button>
+      <div class="info-head-title">Infos</div>
+    </header>
+    <div id="info-body" class="info-body"></div>
+  </aside>
 </div>
 
 <!-- Forward modal -->
@@ -164,6 +173,6 @@
 </div>
 
 <script src="/icons.js?v=20261129-v5"></script>
-<script src="/app.js?v=20261129-v5"></script>
+<script src="/app.js?v=20261129-v6"></script>
 </body>
 </html>

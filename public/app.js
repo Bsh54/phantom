@@ -107,8 +107,14 @@ function headerAvatarInline(jid, label, kind) {
 async function api(path, opts = {}) {
   const r = await fetch(path, {
     headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
+    credentials: 'same-origin',
     ...opts,
   });
+  if (r.status === 401) {
+    // Session expired or unauthenticated -> bounce to login page
+    window.location.href = '/login.html';
+    throw new Error('unauthorized');
+  }
   if (!r.ok) throw new Error(`${path} -> ${r.status}`);
   return r.json();
 }

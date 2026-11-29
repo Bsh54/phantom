@@ -38,6 +38,18 @@ import {
   LOGS_DIR,
 } from './storage.js';
 import type { WAMessage } from '@whiskeysockets/baileys';
+import {
+  SESSION_COOKIE,
+  loadAuth,
+  verifyPassword,
+  createSession,
+  verifySession,
+  deleteSession,
+  parseCookies,
+  isIpBlocked,
+  recordFailedLogin,
+  clearFailedLogins,
+} from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -144,6 +156,81 @@ await wa.start({
     broadcast({ type: 'presence', ...p });
   },
 }, process.env.WA_PAIRING_PHONE);
+
+// ==================== AUTH MIDDLEWARE + ENDPOINTS ====================
+// Routes that are reachable without a session cookie. Everything else requires
+// a valid session. On a browser request to a protected HTML page we redirect
+// to /login.html; on an API request we return 401 so the fetch() in the SPA
+// can detect it and reload the login screen.
+const PUBLIC_PATHS = new Set([
+  '/login.html',
+  '/favicon.ico',
+  '/api/login',
+  '/api/logout',
+]);
+
+function isPublicPath(url: string): boolean {
+  const q = url.indexOf('?');
+  const path = q >= 0 ? url.slice(0, q) : url;
+  return PUBLIC_PATHS.has(path);
+}
+
+app.addHook('preHandler', async (req, reply) => {
+  const url = req.url || '/';
+  if (isPublicPath(url)) return;
+  const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  const user = verifySession(cookie);
+  if (user) return;
+  if (url.startsWith('/api/')) {
+    return reply.code(401).send({ error: 'unauthorized' });
+  }
+  // HTML / asset request without session -> send to login page.
+  return reply.redirect('/login.html');
+});
+
+app.post<{ Body: { username?: string; password?: string } }>(
+  '/api/login',
+  async (req, reply) => {
+    const ip = (req.headers['x-real-ip'] as string) || req.ip || 'unknown';
+    if (isIpBlocked(ip)) {
+      return reply.code(429).send({ error: 'Trop de tentatives. Reessaye dans 1h.' });
+    }
+    const { username, password } = req.body || {};
+    if (!username || !password) {
+      return reply.code(400).send({ error: 'Identifiant et mot de passe requis' });
+    }
+    const auth = loadAuth();
+    if (!auth) {
+      return reply.code(500).send({ error: 'Authentification non configuree cote serveur' });
+    }
+    if (auth.username !== username || !verifyPassword(password, auth.salt, auth.hash)) {
+      recordFailedLogin(ip);
+      return reply.code(401).send({ error: 'Identifiants invalides' });
+    }
+    clearFailedLogins(ip);
+    const sid = createSession(username);
+    // Secure cookie: HttpOnly (no JS access), Secure (HTTPS only), SameSite=Lax.
+    reply.header(
+      'Set-Cookie',
+      `${SESSION_COOKIE}=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+    );
+    return { ok: true, username };
+  },
+);
+
+app.post('/api/logout', async (req, reply) => {
+  const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (cookie) deleteSession(cookie);
+  reply.header('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+  return { ok: true };
+});
+
+app.get('/api/me', async (req, reply) => {
+  const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  const user = verifySession(cookie);
+  if (!user) return reply.code(401).send({ error: 'unauthorized' });
+  return { username: user };
+});
 
 app.get('/api/health', async () => ({ ok: true, status: currentStatus, ...totals() }));
 

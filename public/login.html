@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Phantom - Connexion</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #0b141a;
+    --panel: #111b21;
+    --panel-hi: #202c33;
+    --panel-top: #2a3942;
+    --border: #222d34;
+    --text: #e9edef;
+    --text-mid: #aebac1;
+    --text-dim: #8696a0;
+    --primary: #00a884;
+    --accent: #06cf9c;
+    --danger: #f15c6d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse 60% 80% at 50% 10%, rgba(0,168,132,0.08), transparent 60%),
+      radial-gradient(ellipse 50% 60% at 50% 100%, rgba(6,207,156,0.05), transparent 60%),
+      var(--bg);
+    padding: 24px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 40px 36px 32px;
+    width: 400px;
+    max-width: 100%;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.6);
+    animation: pop-in 240ms cubic-bezier(.2,.8,.2,1);
+  }
+  @keyframes pop-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 32px;
+  }
+  .brand-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    background: var(--primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+  }
+  .brand-name {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text);
+    flex: 1;
+  }
+  .brand-pill {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: rgba(0,168,132,0.18);
+    color: var(--primary);
+    font-weight: 600;
+  }
+  h1 {
+    font-size: 20px;
+    font-weight: 500;
+    margin: 0 0 6px;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+  .subtitle {
+    color: var(--text-dim);
+    font-size: 13px;
+    margin: 0 0 28px;
+    line-height: 1.5;
+  }
+  label {
+    display: block;
+    font-size: 11px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 500;
+    margin-bottom: 8px;
+  }
+  .input-wrap {
+    position: relative;
+    margin-bottom: 18px;
+  }
+  input {
+    width: 100%;
+    background: var(--panel-hi);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 140ms, background 140ms;
+  }
+  input:focus {
+    border-color: var(--primary);
+    background: #253139;
+  }
+  .btn {
+    width: 100%;
+    background: var(--primary);
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    padding: 13px;
+    font-size: 14px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 140ms, transform 80ms;
+    margin-top: 6px;
+  }
+  .btn:hover { background: var(--accent); }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.6; cursor: wait; }
+  .err {
+    background: rgba(241,92,109,0.1);
+    color: var(--danger);
+    border-left: 3px solid var(--danger);
+    padding: 10px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    margin-bottom: 18px;
+    display: none;
+    animation: shake 200ms;
+  }
+  .err.show { display: block; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-4px); }
+    75% { transform: translateX(4px); }
+  }
+  .footer {
+    margin-top: 28px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    color: var(--text-dim);
+    font-size: 11px;
+    text-align: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .footer-lock {
+    width: 12px;
+    height: 12px;
+    opacity: 0.6;
+  }
+</style>
+</head>
+<body>
+<form class="card" id="login-form" autocomplete="on" novalidate>
+  <div class="brand">
+    <div class="brand-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12h3l3-9 4 18 3-9h5"/>
+      </svg>
+    </div>
+    <span class="brand-name">Phantom</span>
+    <span class="brand-pill">stealth</span>
+  </div>
+  <h1>Connexion</h1>
+  <p class="subtitle">Accede a ta session WhatsApp personnelle.</p>
+
+  <div class="err" id="err"></div>
+
+  <label for="username">Identifiant</label>
+  <div class="input-wrap">
+    <input id="username" name="username" type="text" autocomplete="username" required autofocus />
+  </div>
+
+  <label for="password">Mot de passe</label>
+  <div class="input-wrap">
+    <input id="password" name="password" type="password" autocomplete="current-password" required />
+  </div>
+
+  <button type="submit" class="btn" id="btn">Se connecter</button>
+
+  <div class="footer">
+    <svg class="footer-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+    <span>Chiffrement de bout en bout</span>
+  </div>
+</form>
+
+<script>
+(function () {
+  const form = document.getElementById('login-form');
+  const err = document.getElementById('err');
+  const btn = document.getElementById('btn');
+  const u = document.getElementById('username');
+  const p = document.getElementById('password');
+
+  function showErr(msg) {
+    err.textContent = msg;
+    err.classList.remove('show');
+    void err.offsetWidth; // force reflow so animation re-plays
+    err.classList.add('show');
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.classList.remove('show');
+    if (!u.value || !p.value) {
+      showErr('Remplis les deux champs.');
+      return;
+    }
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = 'Connexion...';
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: u.value, password: p.value }),
+      });
+      if (r.ok) {
+        location.href = '/';
+        return;
+      }
+      const data = await r.json().catch(() => ({ error: 'Erreur inconnue' }));
+      showErr(data.error || 'Identifiants invalides');
+    } catch (ex) {
+      showErr('Erreur reseau: ' + ex.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  });
+})();
+</script>
+</body>
+</html>

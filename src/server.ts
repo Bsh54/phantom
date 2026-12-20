@@ -34,13 +34,32 @@ import {
   listMessagesByKindForJid,
   countMessagesMissingMedia,
   setMessageMediaPath,
+  upsertGroup,
+  addWatchedChat,
+  listWatchedChats,
+  isWatchedChat,
+  countWatchedChats,
+  setWatchedHistoryStatus,
+  removeWatchedChat,
+  listApiKeys,
+  createApiKey,
+  deleteApiKey,
+  getAiConfig,
+  setAiConfig,
+  getMessagesAfter,
+  addSummary,
+  listSummaries,
+  listLatestSummaries,
+  getLatestSummary,
   DATA_DIR,
   LOGS_DIR,
 } from './storage.js';
+import { summarizeAll, isSummarizerRunning } from './summarizer.js';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import {
   SESSION_COOKIE,
   loadAuth,
+  saveAuth,
   verifyPassword,
   createSession,
   verifySession,
@@ -101,7 +120,9 @@ type WsPayload =
   | { type: 'backfill-snapshot'; snapshot: BackfillSnapshot }
   | { type: 'media-ready'; message_id: string; media_path: string }
   | { type: 'media-backfill'; done: number; total: number; ok: number; finished?: boolean }
-  | { type: 'presence'; jid: string; lastKnownPresence: string | null; lastSeen: number | null; updatedAt: number };
+  | { type: 'presence'; jid: string; lastKnownPresence: string | null; lastSeen: number | null; updatedAt: number }
+  | { type: 'onboarding'; phase: 'done'; watched: any[] }
+  | { type: 'summary'; jid: string; summary?: any };
 
 const wsClients = new Set<any>();
 function broadcast(payload: WsPayload): void {
@@ -176,6 +197,10 @@ function isPublicPath(url: string): boolean {
 }
 
 app.addHook('preHandler', async (req, reply) => {
+  // Login désactivé par défaut : accès direct à Phantom.
+  // Mettre AUTH_ENABLED=true dans l'environnement pour réactiver le login.
+  if (process.env.AUTH_ENABLED !== 'true') return;
+
   const url = req.url || '/';
   if (isPublicPath(url)) return;
   const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE];
@@ -187,6 +212,12 @@ app.addHook('preHandler', async (req, reply) => {
   // HTML / asset request without session -> send to login page.
   return reply.redirect('/login.html');
 });
+
+// Cookie flags: only add Secure over HTTPS (so login works on http://localhost / LAN IP too).
+function cookieFlags(req: { headers: Record<string, unknown>; protocol?: string }): string {
+  const https = req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https';
+  return `HttpOnly; SameSite=Lax; Path=/${https ? '; Secure' : ''}`;
+}
 
 app.post<{ Body: { username?: string; password?: string } }>(
   '/api/login',
@@ -201,7 +232,18 @@ app.post<{ Body: { username?: string; password?: string } }>(
     }
     const auth = loadAuth();
     if (!auth) {
-      return reply.code(500).send({ error: 'Authentification non configuree cote serveur' });
+      // First-run bootstrap: no account exists yet -> the first login creates it.
+      saveAuth(username, password);
+      const created = loadAuth();
+      if (!created) {
+        return reply.code(500).send({ error: 'Authentification non configuree cote serveur' });
+      }
+      const sid = createSession(username);
+      reply.header(
+        'Set-Cookie',
+        `${SESSION_COOKIE}=${sid}; ${cookieFlags(req)}; Max-Age=${7 * 24 * 60 * 60}`,
+      );
+      return reply.send({ ok: true, username, created: true });
     }
     if (auth.username !== username || !verifyPassword(password, auth.salt, auth.hash)) {
       recordFailedLogin(ip);
@@ -209,10 +251,10 @@ app.post<{ Body: { username?: string; password?: string } }>(
     }
     clearFailedLogins(ip);
     const sid = createSession(username);
-    // Secure cookie: HttpOnly (no JS access), Secure (HTTPS only), SameSite=Lax.
+    // Cookie: HttpOnly (no JS access), SameSite=Lax, Secure only over HTTPS.
     reply.header(
       'Set-Cookie',
-      `${SESSION_COOKIE}=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+      `${SESSION_COOKIE}=${sid}; ${cookieFlags(req)}; Max-Age=${7 * 24 * 60 * 60}`,
     );
     return { ok: true, username };
   },
@@ -221,7 +263,7 @@ app.post<{ Body: { username?: string; password?: string } }>(
 app.post('/api/logout', async (req, reply) => {
   const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (cookie) deleteSession(cookie);
-  reply.header('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+  reply.header('Set-Cookie', `${SESSION_COOKIE}=; ${cookieFlags(req)}; Max-Age=0`);
   return { ok: true };
 });
 
@@ -245,12 +287,206 @@ app.get('/api/debug', async () => ({
 
 app.get('/api/connect', async () => ({ status: currentStatus, qr: currentQrDataUrl, code: currentCode }));
 
-app.get('/api/chats', async () => {
-  const rows = listContacts(500);
+app.get<{ Querystring: { watched?: string } }>('/api/chats', async (req) => {
+  const onlyWatched = req.query.watched === '1';
+  let rows = listContacts(onlyWatched ? 10_000 : 500);
+  if (onlyWatched) {
+    const w = new Set(listWatchedChats().map((c) => c.jid));
+    rows = rows.filter((c) => w.has(c.jid));
+  }
   return rows.map(c => ({
     ...c,
     resolved_pn: c.jid.endsWith('@lid') ? resolveLidToPn(c.jid) : null,
   }));
+});
+
+// ==================== Onboarding ====================
+// Apres la connexion : on charge la liste des communautes/groupes du compte,
+// l'utilisateur choisit ceux qu'il veut suivre, puis choisit pour chacun
+// entre "historique complet" et "commencer maintenant".
+
+app.get('/api/onboarding/state', async () => ({
+  connected: wa.isConnected(),
+  completed: countWatchedChats() > 0,
+  watched: listWatchedChats(),
+}));
+
+app.get('/api/onboarding/catalog', async (req, reply) => {
+  if (!wa.isConnected()) return reply.code(503).send({ error: 'not connected' });
+  let metas: Awaited<ReturnType<typeof wa.listAllGroups>>;
+  try {
+    metas = await wa.listAllGroups();
+  } catch (e) {
+    return reply.code(502).send({ error: 'fetch groups failed: ' + (e as Error).message });
+  }
+  interface ObGroup { jid: string; name: string; kind: string; size: number | null; announce?: boolean; }
+  interface ObCommunity { jid: string; name: string; groups: ObGroup[]; }
+  const communities = new Map<string, ObCommunity>();
+  const standalone: ObGroup[] = [];
+  const isCommunityRoot = (g: any) => Boolean(g.isCommunity) && !g.isCommunityAnnounce;
+  // 1) racines de communautes
+  for (const g of metas) {
+    if (isCommunityRoot(g)) {
+      communities.set(g.id, { jid: g.id, name: g.subject || 'Communaute', groups: [] });
+    }
+  }
+  // 2) groupes (rattaches a une communaute ou autonomes)
+  for (const g of metas) {
+    const parent = (g as any).linkedParent ? String((g as any).linkedParent) : null;
+    if (parent) {
+      if (!communities.has(parent)) communities.set(parent, { jid: parent, name: 'Communaute', groups: [] });
+      communities.get(parent)!.groups.push({
+        jid: g.id, name: g.subject || g.id, kind: 'community', size: g.size ?? null, announce: Boolean(g.isCommunityAnnounce),
+      });
+      upsertGroup(g.id, g.subject ?? null, g.desc ?? null, parent);
+    } else if (!isCommunityRoot(g)) {
+      standalone.push({ jid: g.id, name: g.subject || g.id, kind: 'group', size: g.size ?? null });
+      upsertGroup(g.id, g.subject ?? null, g.desc ?? null, null);
+    } else {
+      upsertGroup(g.id, g.subject ?? null, g.desc ?? null, null);
+    }
+  }
+  const comms = [...communities.values()]
+    .map((c) => ({ ...c, groups: c.groups.sort((a, b) => a.name.localeCompare(b.name)) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    communities: comms,
+    groups: standalone.sort((a, b) => a.name.localeCompare(b.name)),
+    total: comms.reduce((n, c) => n + c.groups.length, 0) + standalone.length,
+  };
+});
+
+app.post<{ Body: { chats?: Array<{ jid?: string; name?: string; kind?: string; historyMode?: string }> } }>(
+  '/api/onboarding/complete',
+  async (req, reply) => {
+    const raw = Array.isArray(req.body?.chats) ? req.body!.chats! : [];
+    const chats = raw
+      .filter((c) => typeof c?.jid === 'string' && c.jid!.endsWith('@g.us'))
+      .map((c) => ({
+        jid: c.jid!,
+        name: typeof c.name === 'string' ? c.name : null,
+        kind: c.kind === 'community' ? 'community' : 'group',
+        historyMode: c.historyMode === 'full' ? ('full' as const) : ('now' as const),
+      }));
+    if (!chats.length) return reply.code(400).send({ error: 'aucune conversation selectionnee' });
+    // Persiste les messages mis en attente pendant l'onboarding :
+    // - 'full' : tout (historique + live) pour servir d'ancre au backfill
+    // - 'now'  : seulement les messages live reçus depuis la connexion
+    const flushed = wa.flushPendingHistory(Object.fromEntries(chats.map((c) => [c.jid, c.historyMode])));
+    for (const c of chats) {
+      addWatchedChat({ jid: c.jid, name: c.name, kind: c.kind, history_mode: c.historyMode });
+    }
+    const fullJids = chats.filter((c) => c.historyMode === 'full').map((c) => c.jid);
+    let backfillStarted = false;
+    if (fullJids.length) {
+      const r = startBackfill({
+        jids: fullJids,
+        maxPages: 30,
+        delayMs: 1200,
+        force: true,
+        onChatDone: (jid) => setWatchedHistoryStatus(jid, 'done'),
+      });
+      backfillStarted = r.ok;
+    }
+    broadcast({ type: 'onboarding', phase: 'done', watched: listWatchedChats() });
+    return { ok: true, watched: chats.length, flushed, backfillStarted, backfillJids: fullJids };
+  },
+);
+
+app.post('/api/onboarding/reset', async () => {
+  const rows = listWatchedChats();
+  for (const r of rows) removeWatchedChat(r.jid);
+  wa.clearPendingHistory();
+  return { ok: true, removed: rows.length };
+});
+
+// ==================== Clés API ====================
+
+app.get('/api/keys', async () => listApiKeys());
+
+app.post<{ Body: { name?: string } }>('/api/keys', async (req, reply) => {
+  const name = String(req.body?.name ?? '').trim().slice(0, 60) || 'Cle API';
+  const row = createApiKey(name);
+  return reply.code(201).send(row);
+});
+
+app.delete<{ Params: { id: string } }>('/api/keys/:id', async (req, reply) => {
+  const ok = deleteApiKey(Number(req.params.id));
+  if (!ok) return reply.code(404).send({ error: 'not found' });
+  return { ok: true };
+});
+
+// ==================== Configuration IA (endpoint / modèle / clé fournisseur) ====================
+
+app.get('/api/ai-config', async () => getAiConfig());
+
+app.post<{ Body: { provider?: string; endpoint?: string; model?: string; api_key?: string } }>('/api/ai-config', async (req) => {
+  const b = req.body || {};
+  const patch: { provider?: string; endpoint?: string; model?: string; api_key?: string } = {};
+  if (b.provider !== undefined) patch.provider = String(b.provider).slice(0, 40);
+  if (b.endpoint !== undefined) patch.endpoint = String(b.endpoint).slice(0, 300);
+  if (b.model !== undefined) patch.model = String(b.model).slice(0, 120);
+  if (b.api_key !== undefined) patch.api_key = String(b.api_key).slice(0, 300);
+  return setAiConfig(patch);
+});
+
+// ==================== Résumés IA par conversation ====================
+// Le summarizer interne (src/summarizer.ts) lit les nouveaux messages avec le
+// curseur du dernier résumé, appelle l'IA configurée et stocke le résultat ici.
+
+// Intervalle du résumé automatique en minutes (0 = manuel uniquement).
+const SUMMARY_INTERVAL_MIN = Number(process.env.SUMMARY_INTERVAL_MIN ?? 15);
+
+// Derniers résumés : ?jid=... → historique de ce chat ; sinon 1 dernier par chat.
+app.get<{ Querystring: { jid?: string; limit?: string } }>('/api/summaries', async (req) => {
+  if (req.query.jid) {
+    const limit = Math.min(Number(req.query.limit ?? 10), 50);
+    return { jid: req.query.jid, latest: getLatestSummary(req.query.jid), items: listSummaries(req.query.jid, limit) };
+  }
+  return listLatestSummaries();
+});
+
+// Enregistrement manuel d'un résumé (utile aussi pour un agent externe).
+app.post<{ Body: { jid?: string; summary?: string; from_ts?: number; to_ts?: number; model?: string } }>(
+  '/api/summaries',
+  async (req, reply) => {
+    const b = req.body || {};
+    if (!b.jid || !b.summary) return reply.code(400).send({ error: 'jid et summary requis' });
+    const now = Math.floor(Date.now() / 1000);
+    const row = addSummary({
+      jid: String(b.jid),
+      summary: String(b.summary),
+      from_ts: Number(b.from_ts ?? 0),
+      to_ts: Number(b.to_ts ?? now),
+      model: b.model ? String(b.model) : null,
+    });
+    broadcast({ type: 'summary', jid: row.jid, summary: row });
+    return row;
+  },
+);
+
+// Lance le summarizer tout de suite (un chat ou tous les chats suivis).
+app.post<{ Body: { jid?: string } }>('/api/summaries/run', async (req, reply) => {
+  const jid = req.body?.jid ? String(req.body.jid) : undefined;
+  const res = await summarizeAll({ jid });
+  if (!res.ok) return reply.code(res.busy ? 409 : 400).send(res);
+  for (const it of res.results) {
+    if (it.ok && it.summary) {
+      const row = getLatestSummary(it.jid);
+      broadcast({ type: 'summary', jid: it.jid, summary: row });
+    }
+  }
+  return res;
+});
+
+// État du summarizer (configuré ou non, en cours ou non, intervalle auto).
+app.get('/api/summaries/status', async () => {
+  const cfg = getAiConfig();
+  return {
+    configured: !!(cfg.endpoint && cfg.model && cfg.api_key),
+    running: isSummarizerRunning(),
+    intervalMin: SUMMARY_INTERVAL_MIN,
+  };
 });
 
 async function batchResolveLids(): Promise<{ attempted: number; resolved: number }> {
@@ -431,24 +667,25 @@ const backfillRun: BackfillSnapshot = {
 };
 let backfillRunning = false;
 let backfillAbort = false;
-app.post<{
-  Body: {
-    maxPages?: number;
-    delayMs?: number;
-    onlyKinds?: string[];
-    force?: boolean;
-    resumeOnly?: boolean;
-  };
-}>(
-  '/api/admin/backfill-all',
-  async (req, reply) => {
-    if (!wa.isConnected()) return reply.code(503).send({ error: 'not connected' });
-    if (backfillRunning) return reply.code(409).send({ error: 'backfill already running' });
-    const maxPages = Math.max(1, Math.min(Number(req.body?.maxPages ?? 10), 50));
-    const delayMs = Math.max(400, Math.min(Number(req.body?.delayMs ?? 1200), 10_000));
-    const onlyKinds = Array.isArray(req.body?.onlyKinds) ? req.body!.onlyKinds! : null;
-    const force = Boolean(req.body?.force);
-    const resumeOnly = Boolean(req.body?.resumeOnly);
+interface BackfillOpts {
+  maxPages?: number;
+  delayMs?: number;
+  onlyKinds?: string[] | null;
+  jids?: string[] | null;
+  force?: boolean;
+  resumeOnly?: boolean;
+  onChatDone?: (jid: string, exhausted: 0 | 1) => void;
+}
+
+function startBackfill(opts: BackfillOpts): { ok: boolean; error?: string } {
+    if (!wa.isConnected()) return { ok: false, error: 'not connected' };
+    if (backfillRunning) return { ok: false, error: 'backfill already running' };
+    const maxPages = Math.max(1, Math.min(Number(opts.maxPages ?? 10), 50));
+    const delayMs = Math.max(400, Math.min(Number(opts.delayMs ?? 1200), 10_000));
+    const onlyKinds = Array.isArray(opts.onlyKinds) ? opts.onlyKinds : null;
+    const onlyJids = Array.isArray(opts.jids) && opts.jids.length ? new Set(opts.jids) : null;
+    const force = Boolean(opts.force);
+    const resumeOnly = Boolean(opts.resumeOnly);
     backfillRunning = true;
     backfillAbort = false;
     // Reset the live snapshot before we know the final target count. Everything
@@ -468,9 +705,11 @@ app.post<{
       try {
         const all = listAllChatJids();
         const contactsMap = new Map(listContacts(10_000).map((c) => [c.jid, c]));
-        let targets = onlyKinds
-          ? all.filter((c) => onlyKinds.includes(contactsMap.get(c.jid)?.kind ?? 'dm'))
-          : all;
+        let targets = onlyJids
+          ? all.filter((c) => onlyJids.has(c.jid))
+          : onlyKinds
+            ? all.filter((c) => onlyKinds.includes(contactsMap.get(c.jid)?.kind ?? 'dm'))
+            : all;
         // Default mode: skip chats already marked exhausted (we proved the
         // phone has no older history for them). force=true re-tries them.
         // resumeOnly is the same as default here, kept for explicit intent.
@@ -489,8 +728,25 @@ app.post<{
           if (backfillAbort) break;
           if (!wa.isConnected()) break;
           backfillRun.current_jid = jid;
-          const oldestBefore = getOldestMessage(jid);
-          if (!oldestBefore) { backfillRun.done += 1; continue; }
+          let oldestBefore = getOldestMessage(jid);
+          if (!oldestBefore) {
+            // Chat ajouté plus tard (mode "Ajouter des groupes") : aucune ancre
+            // locale. On tente une demande ON_DEMAND depuis "maintenant" pour
+            // amorcer l'historique ; le reste suit dans la boucle classique.
+            const w = listWatchedChats().find((x) => x.jid === jid);
+            if (w && w.history_mode === 'full') {
+              try {
+                await wa.fetchOlderHistory(
+                  { id: '', remoteJid: jid, fromMe: false } as any,
+                  Math.floor(Date.now() / 1000),
+                  50,
+                );
+                await new Promise((r) => setTimeout(r, Math.max(delayMs, 1500)));
+                oldestBefore = getOldestMessage(jid);
+              } catch { /* ignore */ }
+            }
+          }
+          if (!oldestBefore) { backfillRun.done += 1; opts.onChatDone?.(jid, 1); continue; }
           let localPages = 0;
           let localNewMsgs = 0;
           let exhausted = 0 as 0 | 1;
@@ -530,6 +786,7 @@ app.post<{
             last_oldest_ts: currentOldestTs,
           });
           backfillRun.new_messages += localNewMsgs;
+          opts.onChatDone?.(jid, exhausted);
           backfillRun.done += 1;
           if (backfillRun.done % 5 === 0 || backfillRun.done === targets.length) {
             broadcast({
@@ -565,6 +822,31 @@ app.post<{
         backfillRun.aborting = false;
       }
     })();
+    return { ok: true };
+}
+
+app.post<{
+  Body: {
+    maxPages?: number;
+    delayMs?: number;
+    onlyKinds?: string[];
+    jids?: string[];
+    force?: boolean;
+    resumeOnly?: boolean;
+  };
+}>(
+  '/api/admin/backfill-all',
+  async (req, reply) => {
+    const r = startBackfill({
+      maxPages: req.body?.maxPages,
+      delayMs: req.body?.delayMs,
+      onlyKinds: Array.isArray(req.body?.onlyKinds) ? req.body!.onlyKinds! : null,
+      jids: Array.isArray(req.body?.jids) ? req.body!.jids! : null,
+      force: Boolean(req.body?.force),
+      resumeOnly: Boolean(req.body?.resumeOnly),
+      onChatDone: (jid) => { if (isWatchedChat(jid)) setWatchedHistoryStatus(jid, 'done'); },
+    });
+    if (!r.ok) return reply.code(r.error === 'not connected' ? 503 : 409).send({ error: r.error });
     return { ok: true, started: true, total_estimate: 'computing' };
   },
 );
@@ -615,13 +897,14 @@ app.post<{ Body: { phone?: string } }>('/api/admin/relink', async (req, reply) =
   }
 });
 
-app.get<{ Params: { jid: string }; Querystring: { before?: string; limit?: string } }>(
+app.get<{ Params: { jid: string }; Querystring: { before?: string; after?: string; limit?: string } }>(
   '/api/chats/:jid/messages',
   async (req) => {
     const { jid } = req.params;
     const limit = Math.min(Number(req.query.limit ?? 50), 200);
     const before = req.query.before ? Number(req.query.before) : undefined;
-    const rows = getMessages(jid, limit, before);
+    const after = req.query.after ? Number(req.query.after) : undefined;
+    const rows = after !== undefined ? getMessagesAfter(jid, after, limit) : getMessages(jid, limit, before);
     const reactions = getReactionsByMessage(rows.map(r => r.id));
     return rows.map(r => ({
       ...r,
@@ -1070,3 +1353,28 @@ app.register(async (ff) => {
 await app.listen({ host: HOST, port: PORT });
 console.log(`WhatsApp perso: http://${HOST}:${PORT}`);
 console.log(`Data dir: ${DATA_DIR}`);
+
+// ==================== Summarizer automatique (interne) ====================
+async function autoSummarize(): Promise<void> {
+  const cfg = getAiConfig();
+  if (!cfg.endpoint || !cfg.model || !cfg.api_key) return; // pas configuré → on ne fait rien
+  if (isSummarizerRunning()) return;
+  const res = await summarizeAll();
+  if (!res.ok) { console.warn('[summarizer] skip:', res.error); return; }
+  for (const it of res.results) {
+    if (it.ok && it.summary) {
+      broadcast({ type: 'summary', jid: it.jid, summary: getLatestSummary(it.jid) });
+      console.log(`[summarizer] ${it.name || it.jid}: ${it.messages} msg(s) résumés`);
+    } else if (!it.ok) {
+      console.warn(`[summarizer] ${it.name || it.jid}: ${it.error}`);
+    }
+  }
+}
+if (SUMMARY_INTERVAL_MIN > 0) {
+  const timer = setInterval(() => { void autoSummarize().catch((e) => console.warn('[summarizer] err:', e?.message)); }, SUMMARY_INTERVAL_MIN * 60_000);
+  if (typeof (timer as any).unref === 'function') (timer as any).unref();
+  // Premier passage peu après le démarrage.
+  const first = setTimeout(() => { void autoSummarize().catch((e) => console.warn('[summarizer] err:', e?.message)); }, 30_000);
+  if (typeof (first as any).unref === 'function') (first as any).unref();
+  console.log(`[summarizer] auto toutes les ${SUMMARY_INTERVAL_MIN} min`);
+}

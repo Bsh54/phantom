@@ -3,6 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -79,6 +80,44 @@ CREATE TABLE IF NOT EXISTS backfill_state (
 );
 
 CREATE INDEX IF NOT EXISTS idx_backfill_exhausted ON backfill_state(exhausted);
+
+-- Onboarding : conversations choisies par l'utilisateur (groupes/communautes
+-- a suivre) + mode d'historique choisi dans le popup (full | now).
+CREATE TABLE IF NOT EXISTS watched_chats (
+  jid TEXT PRIMARY KEY,
+  name TEXT,
+  kind TEXT NOT NULL DEFAULT 'group',
+  history_mode TEXT NOT NULL DEFAULT 'now',
+  history_status TEXT NOT NULL DEFAULT 'none',
+  added_at INTEGER NOT NULL
+);
+
+-- Clés API (partie "Clés API" du dashboard)
+CREATE TABLE IF NOT EXISTS api_keys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  key TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER
+);
+
+-- Réglages clé/valeur (configuration IA, etc.)
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+
+-- Résumés IA par conversation (générés par le summarizer interne)
+CREATE TABLE IF NOT EXISTS summaries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  jid TEXT NOT NULL,
+  from_ts INTEGER NOT NULL DEFAULT 0,
+  to_ts INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL,
+  model TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_summaries_jid ON summaries(jid, id DESC);
 `);
 
 // Soft migration from the earlier schema without the new columns.
@@ -632,6 +671,199 @@ export function totals(): { contacts: number; messages: number } {
   const c = db.prepare('SELECT COUNT(*) AS n FROM contacts').get() as unknown as { n: number };
   const m = db.prepare('SELECT COUNT(*) AS n FROM messages').get() as unknown as { n: number };
   return { contacts: c.n, messages: m.n };
+}
+
+// ==================== Watched chats (onboarding) ====================
+
+export interface WatchedChat {
+  jid: string;
+  name: string | null;
+  kind: string;
+  history_mode: 'full' | 'now';
+  history_status: 'none' | 'pending' | 'running' | 'done';
+  added_at: number;
+}
+
+export function addWatchedChat(w: {
+  jid: string;
+  name?: string | null;
+  kind?: string;
+  history_mode?: 'full' | 'now';
+}): void {
+  const mode: 'full' | 'now' = w.history_mode === 'full' ? 'full' : 'now';
+  db.prepare(`
+    INSERT INTO watched_chats (jid, name, kind, history_mode, history_status, added_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(jid) DO UPDATE SET
+      name = COALESCE(excluded.name, name),
+      kind = excluded.kind,
+      history_mode = excluded.history_mode,
+      history_status = CASE WHEN excluded.history_mode = 'full' THEN 'pending' ELSE 'none' END
+  `).run(w.jid, w.name ?? null, w.kind ?? 'group', mode, mode === 'full' ? 'pending' : 'none', Date.now());
+}
+
+export function listWatchedChats(): WatchedChat[] {
+  return db.prepare('SELECT * FROM watched_chats ORDER BY added_at ASC').all() as unknown as WatchedChat[];
+}
+
+export function listWatchedJids(): string[] {
+  return (db.prepare('SELECT jid FROM watched_chats').all() as unknown as Array<{ jid: string }>).map((r) => r.jid);
+}
+
+export function isWatchedChat(jid: string): boolean {
+  return Boolean(db.prepare('SELECT 1 AS x FROM watched_chats WHERE jid = ? LIMIT 1').get(jid));
+}
+
+export function countWatchedChats(): number {
+  const r = db.prepare('SELECT COUNT(*) AS n FROM watched_chats').get() as unknown as { n: number };
+  return Number(r?.n ?? 0);
+}
+
+export function setWatchedHistoryStatus(jid: string, status: WatchedChat['history_status']): void {
+  db.prepare('UPDATE watched_chats SET history_status = ? WHERE jid = ?').run(status, jid);
+}
+
+export function removeWatchedChat(jid: string): void {
+  db.prepare('DELETE FROM watched_chats WHERE jid = ?').run(jid);
+}
+
+// ==================== Clés API ====================
+
+export interface ApiKeyRow {
+  id: number;
+  name: string;
+  key: string;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+export function listApiKeys(): ApiKeyRow[] {
+  return db.prepare('SELECT id, name, key, created_at, last_used_at FROM api_keys ORDER BY created_at DESC').all() as unknown as ApiKeyRow[];
+}
+
+export function createApiKey(name: string): ApiKeyRow {
+  const key = 'ph_' + randomBytes(24).toString('hex');
+  const now = Date.now();
+  const res = db.prepare('INSERT INTO api_keys (name, key, created_at) VALUES (?, ?, ?)').run(name, key, now);
+  return { id: Number(res.lastInsertRowid), name, key, created_at: now, last_used_at: null };
+}
+
+export function deleteApiKey(id: number): boolean {
+  const res = db.prepare('DELETE FROM api_keys WHERE id = ?').run(id);
+  return Number(res.changes) > 0;
+}
+
+export function findApiKeyByKey(key: string): ApiKeyRow | null {
+  const row = db.prepare('SELECT id, name, key, created_at, last_used_at FROM api_keys WHERE key = ?').get(key) as unknown as ApiKeyRow | undefined;
+  return row ?? null;
+}
+
+export function touchApiKey(id: number): void {
+  db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(Date.now(), id);
+}
+
+// ==================== Réglages / Configuration IA ====================
+
+export function getSetting(key: string): string | null {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as unknown as { value: string } | undefined;
+  return row ? row.value : null;
+}
+
+export function setSetting(key: string, value: string): void {
+  db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+}
+
+export interface AiConfig {
+  provider: string;
+  endpoint: string;
+  model: string;
+  api_key: string;
+  updated_at: number | null;
+}
+
+export function getAiConfig(): AiConfig {
+  const raw = getSetting('ai_config');
+  if (!raw) return { provider: 'openai_responses', endpoint: '', model: '', api_key: '', updated_at: null };
+  try {
+    const p = JSON.parse(raw);
+    return {
+      provider: String(p.provider || 'openai_responses'),
+      endpoint: String(p.endpoint ?? ''),
+      model: String(p.model ?? ''),
+      api_key: String(p.api_key ?? ''),
+      updated_at: typeof p.updated_at === 'number' ? p.updated_at : null,
+    };
+  } catch {
+    return { provider: 'openai_responses', endpoint: '', model: '', api_key: '', updated_at: null };
+  }
+}
+
+export function setAiConfig(patch: Partial<Omit<AiConfig, 'updated_at'>>): AiConfig {
+  const cur = getAiConfig();
+  const next: AiConfig = {
+    provider: patch.provider !== undefined ? String(patch.provider).trim() : cur.provider,
+    endpoint: patch.endpoint !== undefined ? String(patch.endpoint).trim() : cur.endpoint,
+    model: patch.model !== undefined ? String(patch.model).trim() : cur.model,
+    api_key: patch.api_key !== undefined ? String(patch.api_key).trim() : cur.api_key,
+    updated_at: Date.now(),
+  };
+  setSetting('ai_config', JSON.stringify(next));
+  return next;
+}
+
+// ==================== Résumés IA par conversation ====================
+
+export interface SummaryRow {
+  id: number;
+  jid: string;
+  from_ts: number;
+  to_ts: number;
+  summary: string;
+  model: string | null;
+  created_at: number;
+}
+
+// Messages plus récents que `afterTs` (ts en secondes), ordre chronologique.
+export function getMessagesAfter(jid: string, afterTs: number, limit = 250): StoredMessage[] {
+  const rows = db
+    .prepare('SELECT * FROM messages WHERE jid = ? AND ts > ? ORDER BY ts ASC, id ASC LIMIT ?')
+    .all(jid, afterTs, limit);
+  return rows as unknown as StoredMessage[];
+}
+
+export function addSummary(s: { jid: string; from_ts: number; to_ts: number; summary: string; model?: string | null }): SummaryRow {
+  const info = db
+    .prepare('INSERT INTO summaries (jid, from_ts, to_ts, summary, model, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(s.jid, s.from_ts, s.to_ts, s.summary, s.model ?? null, Date.now());
+  const id = Number(info.lastInsertRowid);
+  return db.prepare('SELECT * FROM summaries WHERE id = ?').get(id) as unknown as SummaryRow;
+}
+
+export function listSummaries(jid: string, limit = 10): SummaryRow[] {
+  return db
+    .prepare('SELECT * FROM summaries WHERE jid = ? ORDER BY id DESC LIMIT ?')
+    .all(jid, limit) as unknown as SummaryRow[];
+}
+
+export function getLatestSummary(jid: string): SummaryRow | null {
+  const row = db.prepare('SELECT * FROM summaries WHERE jid = ? ORDER BY id DESC LIMIT 1').get(jid);
+  return (row as unknown as SummaryRow) ?? null;
+}
+
+// Dernier timestamp couvert par un résumé (curseur pour ne résumer que le nouveau).
+export function getLastSummaryToTs(jid: string): number | null {
+  const row = db.prepare('SELECT MAX(to_ts) AS v FROM summaries WHERE jid = ?').get(jid) as unknown as { v: number | null } | undefined;
+  return row && row.v !== null && row.v !== undefined ? Number(row.v) : null;
+}
+
+// Dernier résumé de chaque conversation suivie (pour badges / listes).
+export function listLatestSummaries(): SummaryRow[] {
+  const rows = db
+    .prepare(
+      'SELECT s.* FROM summaries s JOIN (SELECT jid, MAX(id) AS mid FROM summaries GROUP BY jid) t ON t.mid = s.id ORDER BY s.id DESC',
+    )
+    .all();
+  return rows as unknown as SummaryRow[];
 }
 
 export { DATA_DIR, LOGS_DIR };

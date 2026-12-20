@@ -15,6 +15,15 @@ const els = {
   chatName: document.getElementById('chat-name'),
   chatJid: document.getElementById('chat-jid'),
   chatAvatar: document.getElementById('chat-avatar'),
+  btnSummary: document.getElementById('btn-summary'),
+  summaryView: document.getElementById('summary-view'),
+  summaryBack: document.getElementById('summary-back'),
+  summaryAvatar: document.getElementById('summary-avatar'),
+  summaryChatName: document.getElementById('summary-chat-name'),
+  summaryChatSub: document.getElementById('summary-chat-sub'),
+  summaryStatus: document.getElementById('summary-status'),
+  summaryList: document.getElementById('summary-list'),
+  summaryRun: document.getElementById('summary-run'),
   messages: document.getElementById('messages'),
   composer: document.getElementById('composer'),
   composerInput: document.getElementById('composer-input'),
@@ -23,6 +32,37 @@ const els = {
   rename: document.getElementById('rename'),
   meAvatar: document.getElementById('me-avatar'),
   railNav: document.getElementById('rail-nav'),
+  onboarding: document.getElementById('onboarding'),
+  obLoading: document.getElementById('ob-loading'),
+  obSelect: document.getElementById('ob-select'),
+  obList: document.getElementById('ob-list'),
+  obSearch: document.getElementById('ob-search'),
+  obCount: document.getElementById('ob-count'),
+  obContinue: document.getElementById('ob-continue'),
+  obModal: document.getElementById('ob-modal'),
+  obModalStep: document.getElementById('ob-modal-step'),
+  obModalName: document.getElementById('ob-modal-name'),
+  obChoiceFull: document.getElementById('ob-choice-full'),
+  obChoiceNow: document.getElementById('ob-choice-now'),
+  obBack: document.getElementById('ob-back'),
+  obModalCancel: document.getElementById('ob-modal-cancel'),
+  obAi: document.getElementById('ob-ai'),
+  obAiEndpoint: document.getElementById('ob-ai-endpoint'),
+  obAiModel: document.getElementById('ob-ai-model'),
+  obAiKey: document.getElementById('ob-ai-key'),
+  obAiProvider: document.getElementById('ob-ai-provider'),
+  obAiSave: document.getElementById('ob-ai-save'),
+  obAiSkip: document.getElementById('ob-ai-skip'),
+  apiView: document.getElementById('api-view'),
+  apiKeyName: document.getElementById('api-key-name'),
+  apiKeyCreate: document.getElementById('api-key-create'),
+  apiKeyList: document.getElementById('api-key-list'),
+  apiAiEndpoint: document.getElementById('api-ai-endpoint'),
+  apiAiModel: document.getElementById('api-ai-model'),
+  apiAiKey: document.getElementById('api-ai-key'),
+  apiAiProvider: document.getElementById('api-ai-provider'),
+  apiAiSave: document.getElementById('api-ai-save'),
+  apiAiStatus: document.getElementById('api-ai-status'),
 };
 
 let state = {
@@ -40,6 +80,23 @@ let state = {
   unreadMarkerId: undefined, // id of message where '--- N non lus ---' is inserted
   unreadMarkerCount: 0,
   newMessageCount: 0, // badge for scroll-to-bottom when user is scrolled up
+  onboarding: {
+    done: false,
+    loading: false,
+    catalog: null,
+    selected: new Map(),
+    queue: [],
+    index: 0,
+    modes: {},
+    addMode: false,
+    watchedSet: new Set(),
+  },
+  apiKeys: [],
+  aiConfig: { provider: 'openai_responses', endpoint: '', model: '', api_key: '', updated_at: null },
+  aiAssistantKey: '',
+  summaryJid: null,
+  summaries: [],
+  summaryBusy: false,
 };
 
 // ==================== Avatar generator (local, deterministic) ====================
@@ -78,11 +135,7 @@ function avatarHtml(jid, label, kind) {
     : kind === 'newsletter' ? jid + 'n'
     : jid;
   const g = AVATAR_GRADIENTS[hashString(seed) % AVATAR_GRADIENTS.length];
-  let inside;
-  if (kind === 'group') inside = icon('groups', 22);
-  else if (kind === 'community') inside = icon('diversity_3', 22);
-  else if (kind === 'newsletter') inside = icon('campaign', 22);
-  else inside = escapeHtml(initials(label));
+  const inside = escapeHtml(initials(label));
   const avatarUrl = `/api/chats/${encodeURIComponent(jid)}/avatar`;
   return `<div class="avatar" style="background:linear-gradient(135deg,${g[0]},${g[1]});color:#fff;"><span class="avatar-fallback">${inside}</span><img class="avatar-img" src="${avatarUrl}" alt="" loading="lazy" onerror="this.remove()"></div>`;
 }
@@ -93,12 +146,8 @@ function headerAvatarInline(jid, label, kind) {
     : jid;
   const g = AVATAR_GRADIENTS[hashString(seed) % AVATAR_GRADIENTS.length];
   els.chatAvatar.style.background = `linear-gradient(135deg,${g[0]},${g[1]})`;
-  let inside;
-  if (kind === 'group') inside = icon('groups', 20);
-  else if (kind === 'community') inside = icon('diversity_3', 20);
-  else if (kind === 'newsletter') inside = icon('campaign', 20);
-  else { els.chatAvatar.style.color = '#fff'; inside = escapeHtml(initials(label)); }
-  if (kind === 'group' || kind === 'community' || kind === 'newsletter') els.chatAvatar.style.color = '#fff';
+  const inside = escapeHtml(initials(label));
+  els.chatAvatar.style.color = '#fff';
   const avatarUrl = `/api/chats/${encodeURIComponent(jid)}/avatar`;
   els.chatAvatar.innerHTML = `<span class="avatar-fallback">${inside}</span><img class="avatar-img" src="${avatarUrl}" alt="" onerror="this.remove()">`;
 }
@@ -120,24 +169,419 @@ async function api(path, opts = {}) {
 }
 
 async function loadContacts() {
-  state.contacts = await api('/api/chats');
+  // Après onboarding : uniquement les conversations choisies (celles suivies).
+  state.contacts = await api(state.onboarding.done ? '/api/chats?watched=1' : '/api/chats');
   renderList();
 }
 
 function showView(view) {
-  // Mutually-exclusive main-area views: 'empty' | 'pair' | 'chat'.
+  // Mutually-exclusive main-area views: 'empty' | 'pair' | 'chat' | 'onboarding' | 'api'.
   // Each one has its own display rule via its class; we just toggle .hidden.
   const map = {
     empty: els.empty,
     pair: els.pair,
     chat: els.chat,
+    onboarding: els.onboarding,
+    api: els.apiView,
+    summary: els.summaryView,
   };
   for (const [k, node] of Object.entries(map)) {
     if (!node) continue;
     if (k === view) node.classList.remove('hidden');
     else node.classList.add('hidden');
   }
+  document.body.classList.toggle('onboarding', view === 'onboarding');
 }
+
+// ==================== Onboarding (après connexion) ====================
+// 1. loading le temps de récupérer communautés + groupes
+// 2. sélection des groupes/communautés
+// 3. popup par conversation : historique complet | à partir de maintenant
+async function afterConnected() {
+  if (state.onboarding.loading) return;
+  state.onboarding.loading = true;
+  try {
+    const st = await api('/api/onboarding/state');
+    if (st.completed) {
+      state.onboarding.done = true;
+      document.body.classList.remove('onboarding');
+      await loadContacts();
+      if (!state.activeJid) showView('empty');
+      return;
+    }
+    state.onboarding.done = false;
+    await startOnboarding();
+  } catch (e) {
+    console.warn('onboarding check failed', e);
+    showOnboardingLoading();
+  } finally {
+    state.onboarding.loading = false;
+  }
+}
+
+function showOnboardingLoading() {
+  showView('onboarding');
+  els.obLoading.classList.remove('hidden');
+  els.obSelect.classList.add('hidden');
+  els.obModal.classList.add('hidden');
+  if (els.obAi) els.obAi.classList.add('hidden');
+}
+
+async function startOnboarding(opts = {}) {
+  const addMode = Boolean(opts && opts.addMode);
+  state.onboarding.addMode = addMode;
+  state.onboarding.watchedSet = new Set();
+  if (els.obBack) els.obBack.classList.toggle('hidden', !addMode);
+  if (els.obModalCancel) els.obModalCancel.classList.toggle('hidden', !addMode);
+  showOnboardingLoading();
+  // Réinitialise les textes (au cas où un essai précédent a échoué)
+  const h2 = els.obLoading.querySelector('h2');
+  const p = els.obLoading.querySelector('p');
+  if (h2) h2.textContent = addMode ? 'Ajouter des groupes' : 'Connexion réussie !';
+  if (p) p.textContent = 'Récupération de tes communautés et de tes groupes...';
+  const oldRetry = document.getElementById('ob-retry');
+  if (oldRetry) oldRetry.remove();
+  try {
+    const catalog = await api('/api/onboarding/catalog');
+    state.onboarding.catalog = catalog;
+    state.onboarding.selected = new Map();
+    state.onboarding.queue = [];
+    state.onboarding.index = 0;
+    state.onboarding.modes = {};
+    // Mode "ajouter des groupes" : on pré-coche les conversations déjà suivies.
+    if (addMode) {
+      try {
+        const st = await api('/api/onboarding/state');
+        const watched = new Set((st.watched || []).map((w) => w.jid));
+        state.onboarding.watchedSet = watched;
+        for (const c of catalog.communities || []) {
+          for (const g of c.groups || []) if (watched.has(g.jid)) state.onboarding.selected.set(g.jid, g);
+        }
+        for (const g of catalog.groups || []) if (watched.has(g.jid)) state.onboarding.selected.set(g.jid, g);
+      } catch { /* ignore */ }
+    }
+    if (els.obSearch) els.obSearch.value = '';
+    const obTitle = document.getElementById('ob-title');
+    const obSub = document.getElementById('ob-subtitle');
+    if (obTitle) obTitle.textContent = addMode ? 'Ajouter des groupes' : 'Que veux-tu suivre ?';
+    if (obSub) obSub.textContent = addMode
+      ? 'Choisis les nouveaux groupes à ajouter. Ceux déjà suivis sont grisés.'
+      : 'Choisis les groupes et communautés dans lesquels Phantom doit travailler.';
+    renderOnboardingList();
+    els.obLoading.classList.add('hidden');
+    els.obSelect.classList.remove('hidden');
+    updateObCount();
+  } catch (e) {
+    if (p) p.textContent = 'Impossible de récupérer tes groupes : ' + e.message;
+    if (!document.getElementById('ob-retry')) {
+      const btn = document.createElement('button');
+      btn.id = 'ob-retry';
+      btn.type = 'button';
+      btn.className = 'btn-primary ob-retry';
+      btn.textContent = 'Réessayer';
+      btn.addEventListener('click', () => { btn.remove(); startOnboarding(opts); });
+      els.obLoading.appendChild(btn);
+    }
+  }
+}
+
+function findObItem(jid) {
+  const cat = state.onboarding.catalog;
+  if (!cat) return { jid, name: jid, kind: 'group' };
+  for (const c of cat.communities || []) {
+    const g = (c.groups || []).find(x => x.jid === jid);
+    if (g) return g;
+  }
+  const g = (cat.groups || []).find(x => x.jid === jid);
+  return g || { jid, name: jid, kind: 'group' };
+}
+
+function newSelectedCount() {
+  const o = state.onboarding;
+  if (!o.addMode) return o.selected.size;
+  let n = 0;
+  for (const jid of o.selected.keys()) if (!o.watchedSet.has(jid)) n += 1;
+  return n;
+}
+
+function updateObCount() {
+  const o = state.onboarding;
+  const n = newSelectedCount();
+  els.obCount.textContent = n === 0
+    ? (o.addMode ? 'Aucun nouveau groupe sélectionné' : 'Aucun sélectionné')
+    : `${n} sélectionné${n > 1 ? 's' : ''}`;
+  els.obContinue.disabled = n === 0;
+  els.obContinue.textContent = n
+    ? (o.addMode ? `Ajouter (${n})` : `Continuer (${n})`)
+    : (o.addMode ? 'Ajouter' : 'Continuer');
+}
+
+function renderOnboardingList() {
+  const cat = state.onboarding.catalog;
+  if (!cat) return;
+  const sel = state.onboarding.selected;
+  const q = (els.obSearch?.value || '').trim().toLowerCase();
+  const match = (name) => !q || String(name || '').toLowerCase().includes(q);
+  const watchedSet = state.onboarding.addMode ? state.onboarding.watchedSet : new Set();
+
+  const commHtml = (c) => {
+    const kids = (c.groups || []);
+    const visibleKids = kids.filter(g => match(g.name) || match(c.name));
+    if (q && !match(c.name) && visibleKids.length === 0) return '';
+    const selectableKids = kids.filter(g => !watchedSet.has(g.jid));
+    const selKids = kids.filter(g => sel.has(g.jid)).length;
+    const allSel = selectableKids.length > 0 && selectableKids.every(g => sel.has(g.jid));
+    const someSel = !allSel && selectableKids.some(g => sel.has(g.jid));
+    const rows = visibleKids.map(g => {
+      const watched = watchedSet.has(g.jid);
+      const checked = (sel.has(g.jid) || watched) ? ' checked' : '';
+      const disabled = watched ? ' disabled' : '';
+      return `
+        <label class="ob-row ob-row-child${watched ? ' is-watched' : ''}">
+          <input type="checkbox" class="ob-check" data-jid="${escapeHtml(g.jid)}"${checked}${disabled} />
+          <span class="ob-avatar">${escapeHtml(initials(g.name))}</span>
+          <span class="ob-row-text">
+            <span class="ob-name">${escapeHtml(g.name)}</span>
+            <span class="ob-meta">${g.announce ? 'Groupe annonce' : 'Groupe'}${g.size ? ' · ' + g.size + ' membres' : ''}${watched ? ' · déjà suivi' : ''}</span>
+          </span>
+        </label>`;
+    }).join('');
+    const commDisabled = selectableKids.length === 0;
+    const commChecked = commDisabled || allSel;
+    return `
+      <div class="ob-item">
+        <label class="ob-row ob-row-parent">
+          <input type="checkbox" class="ob-check ob-comm-check" data-community="${escapeHtml(c.jid)}"${commChecked ? ' checked' : ''}${someSel ? ' data-indeterminate="1"' : ''}${commDisabled ? ' disabled' : ''} />
+          <span class="ob-avatar community">${escapeHtml(initials(c.name))}</span>
+          <span class="ob-row-text">
+            <span class="ob-name">${escapeHtml(c.name)}</span>
+            <span class="ob-meta">Communaute · ${kids.length} groupe${kids.length > 1 ? 's' : ''}</span>
+          </span>
+          <span class="ob-tag">${selKids}/${kids.length}</span>
+        </label>
+        <div class="ob-children">${rows || '<div class="ob-empty">Aucun groupe</div>'}</div>
+      </div>`;
+  };
+
+  const communities = (cat.communities || []).map(commHtml).filter(Boolean);
+  const groups = (cat.groups || []).filter(g => match(g.name)).map(g => {
+    const watched = watchedSet.has(g.jid);
+    const checked = (sel.has(g.jid) || watched) ? ' checked' : '';
+    const disabled = watched ? ' disabled' : '';
+    return `
+      <label class="ob-row${watched ? ' is-watched' : ''}">
+        <input type="checkbox" class="ob-check" data-jid="${escapeHtml(g.jid)}"${checked}${disabled} />
+        <span class="ob-avatar">${escapeHtml(initials(g.name))}</span>
+        <span class="ob-row-text">
+          <span class="ob-name">${escapeHtml(g.name)}</span>
+          <span class="ob-meta">Groupe${g.size ? ' · ' + g.size + ' membres' : ''}${watched ? ' · déjà suivi' : ''}</span>
+        </span>
+      </label>`;
+  }).join('');
+
+  let html = '';
+  if (communities.length) {
+    html += `<div><div class="ob-section-title">Communautes</div>${communities.join('')}</div>`;
+  }
+  if (groups) {
+    html += `<div><div class="ob-section-title">Groupes</div><div class="ob-item">${groups}</div></div>`;
+  }
+  if (!html) {
+    html = '<div class="ob-empty">Aucun groupe ou communaute trouve' + (q ? ' pour « ' + escapeHtml(q) + ' »' : '') + '.</div>';
+  }
+  els.obList.innerHTML = html;
+
+  for (const cb of els.obList.querySelectorAll('.ob-comm-check[data-indeterminate="1"]')) {
+    cb.indeterminate = true;
+  }
+  for (const cb of els.obList.querySelectorAll('input.ob-check[data-jid]')) {
+    cb.addEventListener('change', () => {
+      const jid = cb.dataset.jid;
+      if (cb.checked) sel.set(jid, findObItem(jid));
+      else sel.delete(jid);
+      renderOnboardingList();
+      updateObCount();
+    });
+  }
+  for (const cb of els.obList.querySelectorAll('.ob-comm-check')) {
+    cb.addEventListener('change', () => {
+      const comm = (state.onboarding.catalog.communities || []).find(c => c.jid === cb.dataset.community);
+      if (!comm) return;
+      const wSet = state.onboarding.addMode ? state.onboarding.watchedSet : new Set();
+      for (const g of comm.groups || []) {
+        if (wSet.has(g.jid)) continue;
+        if (cb.checked) sel.set(g.jid, g);
+        else sel.delete(g.jid);
+      }
+      renderOnboardingList();
+      updateObCount();
+    });
+  }
+}
+
+function showObModal() {
+  const o = state.onboarding;
+  const cur = o.queue[o.index];
+  if (!cur) return finishOnboarding();
+  els.obModalStep.textContent = `${o.index + 1} / ${o.queue.length}`;
+  els.obModalName.textContent = cur.name;
+  els.obModal.classList.remove('hidden');
+}
+
+function answerObMode(mode) {
+  const o = state.onboarding;
+  const cur = o.queue[o.index];
+  if (!cur) return;
+  o.modes[cur.jid] = mode; // 'full' | 'now'
+  o.index += 1;
+  if (o.index < o.queue.length) showObModal();
+  else if (o.addMode) finishOnboarding();          // ajout plus tard : pas de re-popup IA
+  else showObAiModal();                             // onboarding : popup configuration IA
+}
+
+// ==================== Popup configuration IA ====================
+const AI_DEFAULT_ENDPOINTS = {
+  openai_responses: 'https://api.openai.com/v1/responses',
+  openai_chat: 'https://api.openai.com/v1/chat/completions',
+  anthropic: 'https://api.anthropic.com/v1/messages',
+};
+
+function bindProviderAutofill(providerEl, endpointEl) {
+  if (!providerEl || !endpointEl) return;
+  providerEl.addEventListener('change', () => {
+    const next = AI_DEFAULT_ENDPOINTS[providerEl.value];
+    if (!next) return;
+    const cur = (endpointEl.value || '').trim();
+    const isDefault = !cur || Object.values(AI_DEFAULT_ENDPOINTS).includes(cur);
+    if (isDefault) endpointEl.value = next;
+  });
+}
+
+async function loadAiConfig() {
+  try { state.aiConfig = await api('/api/ai-config'); } catch { /* ignore */ }
+}
+
+function showObAiModal() {
+  const o = state.onboarding;
+  els.obModal.classList.add('hidden');
+  const cfg = state.aiConfig || {};
+  if (els.obAiProvider) els.obAiProvider.value = cfg.provider || 'openai_responses';
+  if (els.obAiEndpoint) els.obAiEndpoint.value = cfg.endpoint || AI_DEFAULT_ENDPOINTS[els.obAiProvider?.value] || '';
+  if (els.obAiModel) els.obAiModel.value = cfg.model || '';
+  if (els.obAiKey) els.obAiKey.value = cfg.api_key || '';
+  if (els.obAi) els.obAi.classList.remove('hidden');
+}
+
+async function saveObAiAndFinish() {
+  const provider = els.obAiProvider?.value || 'openai_responses';
+  const endpoint = (els.obAiEndpoint?.value || '').trim();
+  const model = (els.obAiModel?.value || '').trim();
+  const api_key = (els.obAiKey?.value || '').trim();
+  try {
+    state.aiConfig = await api('/api/ai-config', { method: 'POST', body: JSON.stringify({ provider, endpoint, model, api_key }) });
+  } catch (e) {
+    toast('Erreur config IA: ' + e.message, 'error');
+  }
+  // Clé API Phantom dédiée à l'assistant IA (créée une seule fois).
+  try {
+    let keys = await api('/api/keys');
+    if (!keys.some((k) => k.name === 'Assistant IA')) {
+      await api('/api/keys', { method: 'POST', body: JSON.stringify({ name: 'Assistant IA' }) });
+      keys = await api('/api/keys');
+    }
+    state.apiKeys = keys;
+    const aiKey = keys.find((k) => k.name === 'Assistant IA');
+    if (aiKey) state.aiAssistantKey = aiKey.key;
+  } catch { /* ignore */ }
+  if (els.obAi) els.obAi.classList.add('hidden');
+  await finishOnboarding();
+}
+
+function cancelOnboardingAdd() {
+  const o = state.onboarding;
+  o.addMode = false;
+  o.queue = [];
+  o.index = 0;
+  o.modes = {};
+  els.obModal.classList.add('hidden');
+  if (els.obAi) els.obAi.classList.add('hidden');
+  els.obSelect.classList.add('hidden');
+  els.obLoading.classList.add('hidden');
+  if (els.railNav) {
+    for (const b of els.railNav.querySelectorAll('.rail-btn')) b.classList.toggle('active', b.dataset.view === 'chats');
+  }
+  if (state.activeJid) showView('chat');
+  else showView('empty');
+}
+
+if (els.obBack) els.obBack.addEventListener('click', cancelOnboardingAdd);
+if (els.obModalCancel) els.obModalCancel.addEventListener('click', cancelOnboardingAdd);
+if (els.obAiSave) els.obAiSave.addEventListener('click', saveObAiAndFinish);
+if (els.obAiSkip) els.obAiSkip.addEventListener('click', () => {
+  if (els.obAi) els.obAi.classList.add('hidden');
+  finishOnboarding();
+});
+
+async function finishOnboarding() {
+  const o = state.onboarding;
+  els.obModal.classList.add('hidden');
+  els.obSelect.classList.add('hidden');
+  if (els.obAi) els.obAi.classList.add('hidden');
+  els.obLoading.classList.remove('hidden');
+  const h2 = els.obLoading.querySelector('h2');
+  const p = els.obLoading.querySelector('p');
+  if (h2) h2.textContent = "C'est parti !";
+  if (p) p.textContent = 'Enregistrement de tes choix...';
+  const chats = o.queue.map(c => ({
+    jid: c.jid,
+    name: c.name,
+    kind: c.kind || 'group',
+    historyMode: o.modes[c.jid] || 'now',
+  }));
+  try {
+    const addMode = o.addMode;
+    await api('/api/onboarding/complete', { method: 'POST', body: JSON.stringify({ chats }) });
+    o.done = true;
+    o.addMode = false;
+    showView('empty');
+    await loadContacts();
+    const fullCount = chats.filter(c => c.historyMode === 'full').length;
+    toast(
+      (addMode
+        ? `Phantom suit maintenant ${chats.length} nouveau${chats.length > 1 ? 'x' : ''} groupe${chats.length > 1 ? 's' : ''} en plus.`
+        : `Phantom suit maintenant ${chats.length} conversation${chats.length > 1 ? 's' : ''}.`) +
+      (fullCount ? ` Historique complet en cours pour ${fullCount}.` : '') +
+      (state.aiAssistantKey ? ` Cle API de l'assistant IA : ${state.aiAssistantKey}` : ''),
+      'success',
+    );
+  } catch (e) {
+    toast('Erreur: ' + e.message, 'error');
+    els.obLoading.classList.add('hidden');
+    els.obModal.classList.remove('hidden');
+    o.index = Math.max(0, o.queue.length - 1);
+  }
+}
+
+if (els.obSearch) els.obSearch.addEventListener('input', renderOnboardingList);
+if (els.obContinue) els.obContinue.addEventListener('click', () => {
+  const o = state.onboarding;
+  const sel = o.selected;
+  const cat = o.catalog;
+  if (!sel.size || !cat) return;
+  const isNew = (jid) => !o.addMode || !o.watchedSet.has(jid);
+  const items = [];
+  for (const c of cat.communities || []) {
+    for (const g of c.groups || []) if (sel.has(g.jid) && isNew(g.jid)) items.push({ jid: g.jid, name: g.name, kind: g.kind || 'community' });
+  }
+  for (const g of cat.groups || []) if (sel.has(g.jid) && isNew(g.jid)) items.push({ jid: g.jid, name: g.name, kind: 'group' });
+  if (!items.length) return;
+  o.queue = items;
+  o.index = 0;
+  o.modes = {};
+  showObModal();
+});
+if (els.obChoiceFull) els.obChoiceFull.addEventListener('click', () => answerObMode('full'));
+if (els.obChoiceNow) els.obChoiceNow.addEventListener('click', () => answerObMode('now'));
 
 async function openChat(jid) {
   state.activeJid = jid;
@@ -454,14 +898,13 @@ function renderMessages(preserveScroll) {
   let lastTs = 0;
   for (let i = 0; i < state.messages.length; i++) {
     const m = state.messages[i];
-    // Mark "ghost" messages (no body, no media, no quote, no deletion, no
-    // reactions). These are typically WA protocol messages Baileys could not
-    // decrypt. We DO render them with a discreet "Message non pris en charge"
-    // placeholder, so a chat where every recent message is unsupported does
-    // not look empty.
+    // Skip "ghost" messages (no body, no media, no quote, no deletion, no
+    // reactions). Typically WA community announcements / protocol messages
+    // that Baileys did not decode. Showing them as bubbles is noise. If
+    // after skipping the chat is empty, we fall back to a chat-empty state.
     const hasReactions = Array.isArray(m.reactions) && m.reactions.length > 0;
     const hasContent = m.body || m.media_kind || m.media_path || m.quoted_id || m.deleted_at || hasReactions;
-    if (!hasContent) m._unsupported = true;
+    if (!hasContent) continue;
     const day = new Date(m.ts).toDateString();
     if (day !== lastDay) {
       items.push({ type: 'sep', ts: m.ts });
@@ -481,6 +924,20 @@ function renderMessages(preserveScroll) {
     lastTs = m.ts;
   }
 
+  // If everything got filtered out (all messages were unsupported / ghost),
+  // show a chat-level empty state instead of a truly blank area.
+  const msgCount = items.filter((i) => i.type === 'msg').length;
+  if (msgCount === 0) {
+    els.messages.innerHTML = `
+      <div class="chat-empty">
+        <div class="chat-empty-icon">${window.icon ? window.icon('chat', 56) : ''}</div>
+        <div class="chat-empty-title">Rien a afficher</div>
+        <div class="chat-empty-sub">Aucun message lisible dans cette conversation.<br>Essaie de rapatrier l'historique depuis le menu de la discussion.</div>
+      </div>
+    `;
+    updateScrollToBottomVisibility();
+    return;
+  }
   els.messages.innerHTML = items.map((g, idx) => {
     if (g.type === 'sep') return `<div class="date-sep"><span>${formatDateSep(g.ts)}</span></div>`;
     if (g.type === 'unread') return `<div class="unread-sep"><span>${g.count} message${g.count > 1 ? 's' : ''} non lu${g.count > 1 ? 's' : ''}</span></div>`;
@@ -555,9 +1012,7 @@ function renderMessages(preserveScroll) {
     const starIndicator = m.starred ? '<span class="starred-ind">★</span>' : '';
     const contentInner = isDeleted
       ? `<div class="caption deleted-msg">\u{1F6AB} Ce message a ete supprime</div>`
-      : (m._unsupported
-          ? `<div class="caption unsupported-msg">⚠️ Message non pris en charge</div>`
-          : `${quotedBlock}${media}${body}`);
+      : `${quotedBlock}${media}${body}`;
     const check = m.from_me && !isDeleted ? statusIconHtml(m.status) : '';
     // Timestamp block: compact (only check icon if grouped-middle), full on last-of-group.
     const timeBlock = isLastOfGroup
@@ -896,6 +1351,8 @@ function formatWaText(escapedText) {
 
 function setStatus(status) {
   state.status = status;
+  // Not connected -> only the link screen (QR / pairing code), no sidebar/rail.
+  document.body.classList.toggle('not-connected', status !== 'connected');
   const labels = {
     idle: 'En attente',
     connecting: 'Connexion...',
@@ -904,24 +1361,34 @@ function setStatus(status) {
     logged_out: 'Session fermee',
   };
   els.status.textContent = labels[status] || status;
-  els.statusPill.className = 'status-pill status-' + status;
+  if (els.statusPill) els.statusPill.className = 'status-pill status-' + status;
   if (state.activeJid) return;
-  if (status === 'connected') showView('empty');
-  else showView('pair');
+  if (status === 'connected') {
+    // Si l'onboarding n'est pas encore fait, afterConnected() prend le relais.
+    if (!state.onboarding.done) return;
+    showView('empty');
+  } else {
+    state.onboarding.done = false;
+    showView('pair');
+  }
 }
 
 function showQr(dataUrl) {
+  // Transient reconnects can re-emit a QR event; do not flip a connected
+  // session away from the chat view just because a stale ref arrives.
+  if (state.status === 'connected') return;
   if (!state.activeJid) showView('pair');
   els.code.classList.add('hidden');
   // Only render if we actually got a data: URL. Guard against raw QR strings.
   if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
-    els.qr.innerHTML = `<img src="${dataUrl}" alt="QR code" style="display:block;width:260px;height:260px;">`;
+    els.qr.innerHTML = `<img src="${dataUrl}" alt="QR code" class="qr-img">`;
   } else {
-    els.qr.innerHTML = '<div style="width:260px;height:260px;display:flex;align-items:center;justify-content:center;color:#86948d;font-size:12px;text-align:center;padding:16px;">QR en cours de generation...<br>Patiente quelques secondes.</div>';
+    els.qr.innerHTML = '<div class="qr-placeholder">QR en cours de generation...<br>Patiente quelques secondes.</div>';
   }
 }
 
 function showCode(code) {
+  if (state.status === 'connected') return;
   if (!state.activeJid) showView('pair');
   els.qr.innerHTML = '';
   els.code.classList.remove('hidden');
@@ -934,7 +1401,11 @@ function connectWs() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/stream');
   ws.onmessage = async (ev) => {
     const data = JSON.parse(ev.data);
-    if (data.type === 'status') setStatus(data.status);
+    if (data.type === 'status') {
+      const was = state.status;
+      setStatus(data.status);
+      if (data.status === 'connected' && was !== 'connected') afterConnected();
+    }
     else if (data.type === 'qr') showQr(data.dataUrl || data.qr);
     else if (data.type === 'code') showCode(data.code);
     else if (data.type === 'message') {
@@ -1006,9 +1477,9 @@ function connectWs() {
       if (t) { t.starred = data.starred ? 1 : 0; renderMessages(); }
     }
     else if (data.type === 'history') {
-      // History sync chunk arrived. Refresh sidebar and, if the user is in a
-      // chat, refresh its message list in case older rows landed below current window.
-      if (data.messages > 0 || data.chats > 0) {
+      // Chunk d'historique (bootstrap léger / RECENT / ON_DEMAND). Pas de toast
+      // ni de barre : on rafraîchit juste la liste et le chat ouvert.
+      if (state.onboarding.done && (data.messages > 0 || data.chats > 0)) {
         loadContacts().catch(() => {});
         if (state.activeJid) {
           const limit = Math.max(60, state.messages.length);
@@ -1017,18 +1488,18 @@ function connectWs() {
             .catch(() => {});
         }
       }
-      if (data.progress !== null) {
-        toast(`Historique: chunk #${data.chunk} (${data.messages} msg, ${data.progress}%)`, 'info');
-      } else if (data.messages > 0) {
-        toast(`Historique: +${data.messages} msg (chunk #${data.chunk})`, 'info');
-      }
     }
     else if (data.type === 'backfill') {
-      renderBackfill(data);
+      // Historique complet (ON_DEMAND) en cours : rafraîchit le chat ouvert.
+      if (state.onboarding.done && state.activeJid) {
+        const limit = Math.max(60, state.messages.length);
+        api(`/api/chats/${encodeURIComponent(state.activeJid)}/messages?limit=${limit}`)
+          .then((rows) => { state.messages = rows; renderMessages(true); })
+          .catch(() => {});
+      }
     }
     else if (data.type === 'backfill-snapshot') {
-      // Server-sent on (re)connect when a backfill is in flight.
-      applyBackfillSnapshot(data.snapshot);
+      // Barre de progression supprimée (onboarding) : rien à afficher.
     }
     else if (data.type === 'media-ready') {
       // A previously missing media just landed on disk. Patch the message and
@@ -1050,6 +1521,15 @@ function connectWs() {
         toast(`Media: ${data.ok}/${data.total} recuperes`, 'success');
       } else if (data.done % 100 === 0) {
         toast(`Media: ${data.done}/${data.total} (${data.ok} ok)`, 'info');
+      }
+    }
+    else if (data.type === 'summary') {
+      // Résumé généré (manuel ou auto) : rafraîchit la vue résumés si ouverte, sinon prévient.
+      const inSummaryView = els.summaryView && !els.summaryView.classList.contains('hidden');
+      if (inSummaryView && data.jid && data.jid === state.summaryJid) {
+        loadSummaries(state.summaryJid).catch(() => {});
+      } else if (data.jid && data.jid === state.activeJid) {
+        toast('Nouveau résumé disponible pour ce groupe.', 'info');
       }
     }
   };
@@ -1150,6 +1630,272 @@ async function startBackfillAll() {
   }
 }
 
+// ==================== Résumé IA (vue dédiée) ====================
+function fmtSummaryDate(ts) {
+  try {
+    return new Date(ts).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  } catch { return ''; }
+}
+
+function fmtSummaryRange(fromTs, toTs) {
+  const f = (t) => { try { return new Date(t).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+  if (!fromTs && !toTs) return '';
+  if (!fromTs) return `Jusqu'au ${f(toTs)}`;
+  return `Messages du ${f(fromTs)} au ${f(toTs)}`;
+}
+
+function summaryToHtml(text) {
+  return escapeHtml(String(text || ''))
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/^#{1,3}\s*(.+)$/gm, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>');
+}
+
+function setSummaryStatus(html, cls) {
+  if (!els.summaryStatus) return;
+  if (!html) { els.summaryStatus.classList.add('hidden'); els.summaryStatus.innerHTML = ''; return; }
+  els.summaryStatus.className = 'summary-status' + (cls ? ' ' + cls : '');
+  els.summaryStatus.innerHTML = html;
+}
+
+function renderSummaryList() {
+  if (!els.summaryList) return;
+  const items = state.summaries || [];
+  if (!items.length) {
+    els.summaryList.innerHTML = '<div class="sum-empty"><strong>Aucun résumé pour ce groupe pour l\'instant.</strong><br>Clique sur « Résumer maintenant » pour lancer le premier.</div>';
+    return;
+  }
+  els.summaryList.innerHTML = items.map((s, i) => `
+    <article class="sum-card${i === 0 ? ' is-latest' : ''}">
+      <header class="sum-card-head">
+        <div class="sum-card-date"><i data-icon="schedule" data-size="14"></i> ${escapeHtml(fmtSummaryDate(s.created_at))}</div>
+        <div class="sum-card-tags">
+          ${i === 0 ? '<span class="sum-badge">Dernier</span>' : ''}
+          ${s.model ? `<span class="sum-model">${escapeHtml(s.model)}</span>` : ''}
+        </div>
+      </header>
+      <div class="sum-card-meta">${escapeHtml(fmtSummaryRange(s.from_ts, s.to_ts))}</div>
+      <div class="sum-card-body">${summaryToHtml(s.summary)}</div>
+    </article>`).join('');
+  if (window.hydrateIcons) window.hydrateIcons(els.summaryList);
+}
+
+async function loadSummaries(jid) {
+  try {
+    const data = await api(`/api/summaries?jid=${encodeURIComponent(jid)}&limit=50`);
+    if (state.summaryJid !== jid) return;
+    state.summaries = data.items || [];
+    renderSummaryList();
+  } catch (e) {
+    if (state.summaryJid === jid) {
+      els.summaryList.innerHTML = `<div class="sum-empty">Impossible de charger les résumés : ${escapeHtml(e.message)}</div>`;
+    }
+  }
+}
+
+function summaryContacts() {
+  return state.contacts || [];
+}
+
+function fillSummaryHeader(jid) {
+  const contact = summaryContacts().find((c) => c.jid === jid);
+  const name = labelForContact(contact) || formatJid(jid);
+  if (els.summaryChatName) els.summaryChatName.textContent = 'Résumés IA';
+  if (els.summaryChatSub) els.summaryChatSub.innerHTML = escapeHtml(name) + ` <span class="kind-badge group">Résumés du groupe</span>`;
+  if (els.summaryAvatar) {
+    els.summaryAvatar.innerHTML = `<span class="avatar-fallback">${escapeHtml(initials(name))}</span>`;
+    try {
+      const g = AVATAR_GRADIENTS[hashString(jid) % AVATAR_GRADIENTS.length];
+      if (g) { els.summaryAvatar.style.background = `linear-gradient(135deg,${g[0]},${g[1]})`; els.summaryAvatar.style.color = '#fff'; }
+    } catch { /* ignore */ }
+  }
+}
+
+async function openSummaryView(jid, opts = {}) {
+  if (!jid) return;
+  state.summaryJid = jid;
+  state.summaries = [];
+  fillSummaryHeader(jid);
+  setSummaryStatus('');
+  if (els.summaryList) els.summaryList.innerHTML = '<div class="sum-empty">Chargement…</div>';
+  showView('summary');
+  await loadSummaries(jid);
+  if (opts.run) await runSummaryNow();
+}
+
+async function runSummaryNow() {
+  const jid = state.summaryJid;
+  if (!jid || state.summaryBusy) return;
+  state.summaryBusy = true;
+  if (els.summaryRun) { els.summaryRun.disabled = true; els.summaryRun.textContent = 'Résumé en cours…'; }
+  setSummaryStatus('<span class="summary-spinner"></span> Analyse des nouveaux messages et génération du résumé…');
+  try {
+    const res = await api('/api/summaries/run', { method: 'POST', body: JSON.stringify({ jid }) });
+    if (state.summaryJid !== jid) return;
+    if (!res.ok) {
+      setSummaryStatus(escapeHtml(res.error || 'Erreur'), 'is-error');
+      return;
+    }
+    const it = (res.results || [])[0];
+    if (it && it.ok && it.summary) {
+      setSummaryStatus(escapeHtml(`Résumé généré (${it.messages} message${it.messages > 1 ? 's' : ''}).`), 'is-info');
+      await loadSummaries(jid);
+      toast('Résumé généré.', 'success');
+    } else if (it && it.skipped) {
+      setSummaryStatus('Aucun nouveau message à résumer depuis le dernier résumé.', 'is-info');
+    } else {
+      setSummaryStatus(escapeHtml((it && it.error) || res.error || 'Erreur'), 'is-error');
+      toast('Résumé : ' + ((it && it.error) || res.error || 'erreur'), 'error');
+    }
+  } catch (e) {
+    if (state.summaryJid === jid) setSummaryStatus(escapeHtml(e.message), 'is-error');
+    toast('Erreur résumé : ' + e.message, 'error');
+  } finally {
+    state.summaryBusy = false;
+    if (els.summaryRun) { els.summaryRun.disabled = false; els.summaryRun.textContent = 'Résumer maintenant'; }
+  }
+}
+
+if (els.btnSummary) els.btnSummary.addEventListener('click', () => {
+  if (state.activeJid) openSummaryView(state.activeJid, { run: true });
+});
+if (els.summaryRun) els.summaryRun.addEventListener('click', () => runSummaryNow());
+if (els.summaryBack) els.summaryBack.addEventListener('click', () => {
+  if (state.activeJid) showView('chat'); else showView('empty');
+});
+
+// ==================== API keys ====================
+function fmtKeyDate(ts) {
+  if (!ts) return '';
+  try { return new Date(ts).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }); }
+  catch { return new Date(ts).toLocaleString(); }
+}
+
+async function openApiView() {
+  showView('api');
+  await Promise.all([loadApiKeys(), loadAiConfig()]);
+  renderApiAiForm();
+}
+
+function renderApiAiForm() {
+  const cfg = state.aiConfig || {};
+  if (els.apiAiProvider) els.apiAiProvider.value = cfg.provider || 'openai_responses';
+  if (els.apiAiEndpoint) els.apiAiEndpoint.value = cfg.endpoint || '';
+  if (els.apiAiModel) els.apiAiModel.value = cfg.model || '';
+  if (els.apiAiKey) els.apiAiKey.value = cfg.api_key || '';
+  if (els.apiAiStatus) {
+    const configured = !!(state.aiConfig.endpoint || state.aiConfig.model || state.aiConfig.api_key);
+    els.apiAiStatus.textContent = configured && state.aiConfig.updated_at
+      ? 'Configuration enregistrée le ' + fmtKeyDate(state.aiConfig.updated_at)
+      : 'Non configurée';
+  }
+}
+
+bindProviderAutofill(els.obAiProvider, els.obAiEndpoint);
+bindProviderAutofill(els.apiAiProvider, els.apiAiEndpoint);
+
+if (els.apiAiSave) {
+  els.apiAiSave.addEventListener('click', async () => {
+    const provider = els.apiAiProvider?.value || 'openai_responses';
+    const endpoint = (els.apiAiEndpoint?.value || '').trim();
+    const model = (els.apiAiModel?.value || '').trim();
+    const api_key = (els.apiAiKey?.value || '').trim();
+    els.apiAiSave.disabled = true;
+    try {
+      state.aiConfig = await api('/api/ai-config', { method: 'POST', body: JSON.stringify({ provider, endpoint, model, api_key }) });
+      renderApiAiForm();
+      toast('Configuration IA enregistrée.', 'success');
+    } catch (e) {
+      toast('Erreur: ' + e.message, 'error');
+    } finally {
+      els.apiAiSave.disabled = false;
+    }
+  });
+}
+
+async function loadApiKeys() {
+  try {
+    state.apiKeys = await api('/api/keys');
+  } catch (e) {
+    state.apiKeys = [];
+    toast('Impossible de charger les cles: ' + e.message, 'error');
+  }
+  renderApiKeys();
+}
+
+function renderApiKeys() {
+  if (!els.apiKeyList) return;
+  const keys = state.apiKeys || [];
+  if (!keys.length) {
+    els.apiKeyList.innerHTML = '<div class="api-empty">Aucune cle pour le moment. Genere ta premiere cle ci-dessus.</div>';
+    return;
+  }
+  els.apiKeyList.innerHTML = keys.map((k) => `
+    <div class="api-key-row" data-id="${k.id}">
+      <div class="api-key-info">
+        <div class="api-key-name">${escapeHtml(k.name)}</div>
+        <div class="api-key-meta">Creee le ${escapeHtml(fmtKeyDate(k.created_at))} · ${k.last_used_at ? 'Derniere utilisation : ' + escapeHtml(fmtKeyDate(k.last_used_at)) : 'Jamais utilisee'}</div>
+        <code class="api-key-value">${escapeHtml(k.key)}</code>
+      </div>
+      <div class="api-key-actions">
+        <button class="api-icon-btn api-copy" type="button" title="Copier la cle" data-key="${escapeHtml(k.key)}">${window.icon ? window.icon('content_copy', 18) : ''}</button>
+        <button class="api-icon-btn api-del" type="button" title="Supprimer la cle" data-id="${k.id}">${window.icon ? window.icon('delete', 18) : ''}</button>
+      </div>
+    </div>`).join('');
+}
+
+if (els.apiKeyCreate) {
+  els.apiKeyCreate.addEventListener('click', async () => {
+    const name = (els.apiKeyName?.value || '').trim();
+    els.apiKeyCreate.disabled = true;
+    try {
+      await api('/api/keys', { method: 'POST', body: JSON.stringify({ name }) });
+      if (els.apiKeyName) els.apiKeyName.value = '';
+      await loadApiKeys();
+      toast('Cle API generee.', 'success');
+    } catch (e) {
+      toast('Erreur: ' + e.message, 'error');
+    } finally {
+      els.apiKeyCreate.disabled = false;
+    }
+  });
+}
+if (els.apiKeyName) {
+  els.apiKeyName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); els.apiKeyCreate?.click(); }
+  });
+}
+if (els.apiKeyList) {
+  els.apiKeyList.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('.api-copy');
+    if (copyBtn) {
+      const key = copyBtn.dataset.key || '';
+      try {
+        await navigator.clipboard.writeText(key);
+        toast('Cle copiee dans le presse-papiers.', 'success');
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = key; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); toast('Cle copiee.', 'success'); } catch { /* ignore */ }
+        ta.remove();
+      }
+      return;
+    }
+    const delBtn = e.target.closest('.api-del');
+    if (delBtn) {
+      const id = delBtn.dataset.id;
+      if (!confirm('Supprimer cette cle API ? Les systemes qui l utilisent ne pourront plus se connecter.')) return;
+      try {
+        await api(`/api/keys/${encodeURIComponent(id)}`, { method: 'DEL' + 'ETE' });
+        await loadApiKeys();
+        toast('Cle supprimee.', 'success');
+      } catch (err) {
+        toast('Erreur: ' + err.message, 'error');
+      }
+    }
+  });
+}
+
 // ==================== Events ====================
 function doSend() {
   const text = els.composerInput.value;
@@ -1191,6 +1937,7 @@ els.messages.addEventListener('scroll', () => {
   }, 120);
 });
 
+if (els.tabs) {
 els.tabs.addEventListener('click', (e) => {
   const t = e.target.closest('.tab');
   if (!t) return;
@@ -1199,26 +1946,31 @@ els.tabs.addEventListener('click', (e) => {
   state.kindFilter = t.dataset.filter;
   renderList();
 });
+}
 
-els.railNav.addEventListener('click', (e) => {
+if (els.railNav) {
+els.railNav.addEventListener('click', async (e) => {
   const b = e.target.closest('.rail-btn');
   if (!b) return;
-  for (const btn of els.railNav.querySelectorAll('.rail-btn')) btn.classList.remove('active');
-  b.classList.add('active');
-  state.view = b.dataset.view;
-  if (state.view === 'starred') {
-    showStarredView();
-  } else if (state.view === 'archive') {
-    toast('Vue Archives: bientot disponible', 'info');
-    document.querySelector('.rail-btn[data-view="chats"]').classList.add('active');
-    b.classList.remove('active');
-    state.view = 'chats';
-  } else {
-    // Chats: just show the current active chat (or empty state).
-    state.activeJid && openChat(state.activeJid);
-    if (!state.activeJid) showView(state.status === 'connected' ? 'empty' : 'pair');
+  const view = b.dataset.view;
+  const setActive = () => {
+    for (const btn of els.railNav.querySelectorAll('.rail-btn')) btn.classList.toggle('active', btn === b);
+  };
+  if (view === 'chats') {
+    setActive();
+    if (state.onboarding.done) {
+      if (state.activeJid) await openChat(state.activeJid);
+      else showView('empty');
+    }
+  } else if (view === 'add-groups') {
+    if (state.status !== 'connected') { toast('Connecte WhatsApp d abord', 'info'); return; }
+    startOnboarding({ addMode: true });
+  } else if (view === 'api') {
+    setActive();
+    openApiView();
   }
 });
+}
 
 els.back.addEventListener('click', () => {
   state.activeJid = null;
@@ -1256,7 +2008,7 @@ async function doRelink(phone) {
     if (btnQr) btnQr.disabled = true;
     if (btnPhone) btnPhone.disabled = true;
     // Pre-clear the pair UI while waiting for the fresh event.
-    els.qr.innerHTML = '<div style="width:260px;height:260px;display:flex;align-items:center;justify-content:center;color:#86948d;font-size:12px;text-align:center;padding:16px;">Reset de la session locale...<br>Patiente quelques secondes.</div>';
+    els.qr.innerHTML = '<div class="qr-placeholder">Reset de la session locale...<br>Patiente quelques secondes.</div>';
     els.code.classList.add('hidden');
     els.code.textContent = '';
     showView('pair');
@@ -1311,10 +2063,74 @@ const SOON_BUTTONS = [
   ['btn-shortcuts', 'Raccourcis clavier'],
   ['btn-settings', 'Parametres'],
   ['btn-new-chat', 'Nouvelle discussion'],
-  ['btn-sidebar-menu', 'Menu laterale'],
   ['search-in-chat', 'Recherche dans la discussion'],
   ['chat-menu', 'Menu de la discussion'],
 ];
+
+// ==================== Sidebar menu dropdown ====================
+const SIDEBAR_MENU_ITEMS = [
+  { key: 'mark-all-read', icon: 'done_all', label: 'Tout marquer comme lu' },
+];
+function ensureSidebarMenu() {
+  let menu = document.getElementById('sidebar-menu-dropdown');
+  if (menu) return menu;
+  menu = document.createElement('div');
+  menu.id = 'sidebar-menu-dropdown';
+  menu.className = 'dropdown-menu hidden';
+  menu.innerHTML = SIDEBAR_MENU_ITEMS.map((it) =>
+    `<button class="dropdown-item" data-act="${it.key}" type="button">${window.icon(it.icon, 18)}<span>${it.label}</span></button>`
+  ).join('');
+  document.body.appendChild(menu);
+  menu.addEventListener('click', (e) => {
+    const b = e.target.closest('.dropdown-item');
+    if (!b) return;
+    closeSidebarMenu();
+    onSidebarMenuAction(b.dataset.act);
+  });
+  return menu;
+}
+function openSidebarMenu() {
+  const m = ensureSidebarMenu();
+  const anchor = document.getElementById('btn-sidebar-menu');
+  m.classList.remove('hidden');
+  const r = anchor.getBoundingClientRect();
+  const mw = m.offsetWidth || 260;
+  m.style.top = (r.bottom + 6) + 'px';
+  m.style.left = Math.max(8, r.right - mw) + 'px';
+}
+function closeSidebarMenu() {
+  const m = document.getElementById('sidebar-menu-dropdown');
+  if (m) m.classList.add('hidden');
+}
+function onSidebarMenuAction(act) {
+  if (act === 'backfill-all') startBackfillAll();
+  else if (act === 'mark-all-read') markAllAsRead();
+}
+async function markAllAsRead() {
+  if (!state.contacts || !state.contacts.length) return;
+  const unreadChats = state.contacts.filter((c) => c.unread > 0);
+  if (!unreadChats.length) { toast('Tout est deja lu', 'info'); return; }
+  toast(`Marquage de ${unreadChats.length} chat${unreadChats.length > 1 ? 's' : ''}...`, 'info');
+  await Promise.all(unreadChats.map((c) =>
+    api(`/api/chats/${encodeURIComponent(c.jid)}/read`, { method: 'POST' }).catch(() => {})
+  ));
+  for (const c of unreadChats) c.unread = 0;
+  renderList();
+  toast('Tout marque comme lu', 'success');
+}
+document.getElementById('btn-sidebar-menu')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const m = document.getElementById('sidebar-menu-dropdown');
+  if (m && !m.classList.contains('hidden')) closeSidebarMenu();
+  else openSidebarMenu();
+});
+document.addEventListener('click', (e) => {
+  const m = document.getElementById('sidebar-menu-dropdown');
+  const btn = document.getElementById('btn-sidebar-menu');
+  if (m && !m.classList.contains('hidden') && !m.contains(e.target) && (!btn || !btn.contains(e.target))) {
+    closeSidebarMenu();
+  }
+});
 for (const [id, label] of SOON_BUTTONS) {
   const el = document.getElementById(id);
   if (el) el.addEventListener('click', (e) => { e.preventDefault(); soon(label); });
@@ -2184,6 +3000,7 @@ async function showStarredView() {
 
 // Me avatar (deterministic from device id stored in localStorage, fallback 'moi')
 function initMeAvatar() {
+  if (!els.meAvatar) return;
   let seed = localStorage.getItem('phantom.me.seed');
   if (!seed) {
     seed = 'me-' + Math.random().toString(36).slice(2, 10);
@@ -2207,11 +3024,18 @@ initMeAvatar();
     if (h.qr) showQr(h.qr);
     if (h.code) showCode(h.code);
   } catch { /* server might not be fully booted yet */ }
+  await loadAiConfig();
   // Restore any backfill job display for a client that just (re)opened the page.
   try {
     const snap = await api('/api/admin/backfill-status');
     if (snap?.running) applyBackfillSnapshot(snap);
   } catch { /* not critical */ }
-  await loadContacts();
   connectWs();
+  if (state.status === 'connected') {
+    // Vérifie l'onboarding AVANT de charger la liste (évite le flash de tous
+    // les contacts avant le filtre watched).
+    await afterConnected();
+  } else {
+    await loadContacts();
+  }
 })();

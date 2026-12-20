@@ -3,6 +3,8 @@ import baileys, {
   DisconnectReason,
   useMultiFileAuthState,
   downloadMediaMessage,
+  fetchLatestWaWebVersion,
+  fetchLatestBaileysVersion,
   type WASocket,
   type UserFacingSocketConfig,
   type WAMessage,
@@ -27,7 +29,10 @@ import {
   getRawMessageById,
   listRecentChatsForGapFill,
   appendEventLog,
+  isWatchedChat,
+  countWatchedChats,
   type StoredMessage,
+  type RecordInput,
 } from './storage.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -104,6 +109,29 @@ export interface WaEvents {
   onPresence?: (p: PresenceState) => void;
 }
 
+// Last-known-good WA Web client revision, used only when both live lookups
+// return stale/error results. Bump when you observe a working version.
+const PINNED_WA_VERSION: [number, number, number] = [2, 3000, 1056616254];
+
+async function resolveWaVersion(): Promise<[number, number, number]> {
+  try {
+    const live = await fetchLatestWaWebVersion({});
+    if (live.isLatest && !live.error) {
+      console.log('[wa] using live WA Web version', live.version.join('.'));
+      return live.version as [number, number, number];
+    }
+  } catch { /* helper never throws, but keep the guard */ }
+  try {
+    const repo = await fetchLatestBaileysVersion();
+    if (repo.isLatest && !repo.error) {
+      console.log('[wa] using Baileys-repo WA version', repo.version.join('.'));
+      return repo.version as [number, number, number];
+    }
+  } catch { /* same */ }
+  console.warn('[wa] live/repo WA version lookup stale, pinning', PINNED_WA_VERSION.join('.'));
+  return PINNED_WA_VERSION;
+}
+
 export class WaClient {
   private sock?: WASocket;
   private events: WaEvents = {};
@@ -116,6 +144,10 @@ export class WaClient {
   private connectionOpen = false;
   private presenceSubscribed = new Set<string>();
   private presenceCache = new Map<string, PresenceState>();
+  // Onboarding : messages reçus avant que l'utilisateur ait choisi ses
+  // conversations (buffer en mémoire, non téléchargés, non persistés).
+  private pendingHistory = new Map<string, Array<{ input: RecordInput; historical: boolean }>>();
+  private pendingHistoryCount = 0;
 
   async start(events: WaEvents, pairingPhone?: string): Promise<void> {
     this.events = events;
@@ -127,8 +159,18 @@ export class WaClient {
 
   private async open(): Promise<void> {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    // WhatsApp enforces a minimum WA Web client revision and cuts off stale
+    // ones with a 405 (client_too_old) before the QR stage. The version
+    // bundled in Baileys rc14 and even fetchLatestBaileysVersion() lag the
+    // cutoff (e.g. incident 2026-12-01 ~00:12 UTC, Baileys#2943), so prefer
+    // fetchLatestWaWebVersion() which reads the live client_revision from
+    // web.whatsapp.com/sw.js. These helpers never throw: they swallow the
+    // error and return the stale bundled version, so isLatest+error must be
+    // checked explicitly.
+    const version = await resolveWaVersion();
     const sock = makeWASocket({
       auth: state,
+      version,
       logger: pino({ level: 'silent' }),
       printQRInTerminal: false,
       qrTimeout: 120_000,
@@ -137,11 +179,17 @@ export class WaClient {
       // WhatsApp push the maximum history to a linked device. Chrome default
       // ships only a light recent slice.
       browser: Browsers.macOS('Phantom'),
-      syncFullHistory: true,
-      // Explicit callback so Baileys 7.0.0-rc14 does not fall back to
-      // () => false, which would reject every sync type (INITIAL_BOOTSTRAP,
-      // RECENT, ON_DEMAND) and silently break group routing + LID mappings.
-      shouldSyncHistoryMessage: () => true,
+      // Onboarding : on ne veut PLUS que WhatsApp déverse tout l'historique
+      // automatiquement. syncFullHistory=false + FULL (syncType 2) rejeté :
+      // seuls le bootstrap léger / RECENT / PUSH_NAME (métadonnées + quelques
+      // messages récents servant d'ancre) et ON_DEMAND (demandé à la carte
+      // après le choix de l'utilisateur) sont acceptés.
+      syncFullHistory: false,
+      shouldSyncHistoryMessage: (n: any) => {
+        const t = n?.syncType;
+        // FULL = 2 (gros historique global). Tout le reste est léger : accepté.
+        return t !== 2;
+      },
       // Required for retry receipts and poll-vote decryption. We back it with
       // the SQLite store so even old messages can be re-sent on demand.
       getMessage: async (key: WAMessageKey) => {
@@ -157,6 +205,9 @@ export class WaClient {
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (u) => {
+      if (u.connection || u.qr || u.lastDisconnect) {
+        console.log('[wa-conn]', JSON.stringify({ connection: u.connection, hasQr: !!u.qr, err: (u.lastDisconnect?.error as any)?.message }));
+      }
       if (u.qr) {
         // The qr event fires in pairing-code mode too: it is the signal the
         // socket is ready. Use it to trigger requestPairingCode when a phone
@@ -181,12 +232,13 @@ export class WaClient {
         this.pairingObtained = true;
         this.connectionOpen = true;
         this.events.onStatus?.('connected');
-        // Gap-fill: after messaging-history.set has had time to flush RECENT
-        // syncs, actively request older history for the chats touched in the
-        // last 7 days. This catches anything WhatsApp did not auto-push.
-        setTimeout(() => {
-          void this.runGapFill().catch((e) => console.warn('[gap-fill] err:', (e as Error).message));
-        }, 15_000);
+        // Gap-fill auto désactivé (onboarding) : l'historique n'est récupéré
+        // que pour les conversations choisies avec le mode "historique complet".
+        if (process.env.AUTO_GAP_FILL === 'true') {
+          setTimeout(() => {
+            void this.runGapFill().catch((e) => console.warn('[gap-fill] err:', (e as Error).message));
+          }, 15_000);
+        }
         // Keep the account offline from WhatsApp's side: no 2nd grey tick ever.
         void sock.sendPresenceUpdate('unavailable').catch(() => {});
         if (this.offlineTimer) clearInterval(this.offlineTimer);
@@ -483,26 +535,9 @@ export class WaClient {
       msg.imageMessage?.contextInfo?.stanzaId ??
       null;
 
-    // Always download media when available: live, history sync, and backfill.
-    // Shadrak wants a full archive (no loss when migrating to a server later).
-    // The download is best-effort: a missed one can be retried via the
-    // /api/messages/:id/download-media endpoint without blocking persistence.
-    let mediaPath: string | null = null;
-    if (mediaKind) {
-      try {
-        const buffer = await downloadMediaMessage(m, 'buffer', {});
-        const ext = extForMessage(mediaKind, msg);
-        const fname = `${id.replace(/[^a-zA-Z0-9]/g, '_')}.${ext}`;
-        mediaPath = path.join('media', fname);
-        fs.writeFileSync(path.join(MEDIA_DIR, fname), buffer as Buffer);
-      } catch (e) {
-        if (!historical) {
-          console.warn('[wa] media download failed:', (e as Error).message);
-        }
-      }
-    }
-
     // Pull media metadata (mimetype, duration, size) for nicer UI rendering.
+    // (calculé avant le buffer d'onboarding pour pouvoir mettre en attente
+    //  un message sans télécharger son média)
     const mediaMeta = (() => {
       const node = mediaKind === 'image' ? msg.imageMessage
         : mediaKind === 'audio' ? msg.audioMessage
@@ -526,6 +561,54 @@ export class WaClient {
       return v;
     }) : null;
 
+    // Onboarding : tant que l'utilisateur n'a pas choisi ses conversations
+    // (aucune conversation suivie), les messages sont mis en mémoire (sans
+    // télécharger ni persister) pour ne rien perdre si la conversation est
+    // choisie ensuite. Une fois le choix fait, seules les conversations
+    // suivies sont enregistrées.
+    if (!isWatchedChat(remoteJid)) {
+      if (countWatchedChats() === 0) {
+        this.bufferPending({
+          id,
+          jid: remoteJid,
+          from_me: fromMe ? 1 : 0,
+          ts,
+          participant,
+          participant_name: participantName,
+          body: body || null,
+          media_kind: mediaKind ?? null,
+          media_path: null,
+          quoted_id: quotedId,
+          push_name: fromMe ? null : (m.pushName ?? null),
+          kind,
+          raw_message: rawMessageJson,
+          media_mimetype: mediaMeta.mime,
+          media_duration: mediaMeta.duration,
+          media_size: mediaMeta.size,
+        }, historical);
+      }
+      return;
+    }
+
+    // Always download media when available: live, history sync, and backfill.
+    // Shadrak wants a full archive (no loss when migrating to a server later).
+    // The download is best-effort: a missed one can be retried via the
+    // /api/messages/:id/download-media endpoint without blocking persistence.
+    let mediaPath: string | null = null;
+    if (mediaKind) {
+      try {
+        const buffer = await downloadMediaMessage(m, 'buffer', {});
+        const ext = extForMessage(mediaKind, msg);
+        const fname = `${id.replace(/[^a-zA-Z0-9]/g, '_')}.${ext}`;
+        mediaPath = path.join('media', fname);
+        fs.writeFileSync(path.join(MEDIA_DIR, fname), buffer as Buffer);
+      } catch (e) {
+        if (!historical) {
+          console.warn('[wa] media download failed:', (e as Error).message);
+        }
+      }
+    }
+
     const stored = recordMessage({
       id,
       jid: remoteJid,
@@ -548,6 +631,81 @@ export class WaClient {
       media_size: mediaMeta.size,
     });
     this.events.onMessage?.(stored, m.pushName ?? undefined, historical);
+  }
+
+  // ==================== Onboarding ====================
+
+  private bufferPending(input: RecordInput, historical: boolean): void {
+    let arr = this.pendingHistory.get(input.jid);
+    if (!arr) {
+      arr = [];
+      this.pendingHistory.set(input.jid, arr);
+    }
+    arr.push({ input, historical });
+    this.pendingHistoryCount += 1;
+    const MAX_PENDING = 30_000;
+    if (this.pendingHistoryCount > MAX_PENDING) {
+      // Cap mémoire : on jette le plus vieux message du plus gros chat.
+      let bigJid = '';
+      let bigLen = 0;
+      for (const [j, a] of this.pendingHistory) {
+        if (a.length > bigLen) { bigLen = a.length; bigJid = j; }
+      }
+      const a = this.pendingHistory.get(bigJid);
+      if (a && a.length) {
+        a.shift();
+        this.pendingHistoryCount -= 1;
+      }
+    }
+  }
+
+  // Persiste les messages mis en attente pour les conversations choisies
+  // (dans l'ordre chronologique).
+  // - mode 'full' : on garde tout (historique + live), ça sert d'ancre pour
+  //   remonter l'historique complet via fetchMessageHistory.
+  // - mode 'now'  : on ne garde que les messages live reçus depuis la connexion
+  //   (l'historique antérieur est ignoré).
+  flushPendingHistory(modes: Record<string, 'full' | 'now'>): number {
+    let n = 0;
+    for (const [jid, mode] of Object.entries(modes)) {
+      const arr = this.pendingHistory.get(jid);
+      if (!arr || !arr.length) continue;
+      arr.sort((a, b) => a.input.ts - b.input.ts);
+      for (const p of arr) {
+        if (mode === 'now' && p.historical) continue;
+        try {
+          recordMessage(p.input);
+          n += 1;
+        } catch { /* skip bad row */ }
+      }
+      this.pendingHistoryCount = Math.max(0, this.pendingHistoryCount - arr.length);
+      this.pendingHistory.delete(jid);
+    }
+    return n;
+  }
+
+  pendingHistoryStats(): { chats: number; messages: number } {
+    return { chats: this.pendingHistory.size, messages: this.pendingHistoryCount };
+  }
+
+  clearPendingHistory(): void {
+    this.pendingHistory.clear();
+    this.pendingHistoryCount = 0;
+  }
+
+  // Liste de tous les groupes / communautés dont le compte est membre.
+  async listAllGroups(): Promise<Array<{
+    id: string;
+    subject?: string | null;
+    desc?: string | null;
+    size?: number;
+    linkedParent?: string | null;
+    isCommunity?: boolean;
+    isCommunityAnnounce?: boolean;
+  }>> {
+    if (!this.sock) return [];
+    const map = await (this.sock as any).groupFetchAllParticipating();
+    return Object.values(map || {}) as any[];
   }
 
   // Re-download the media for a stored message (any id). Reads the raw_message
@@ -943,6 +1101,7 @@ export class WaClient {
     // Give Baileys a tick to flush any in-flight write before we delete files.
     await new Promise((r) => setTimeout(r, 200));
     this.wipeAuth();
+    this.clearPendingHistory();
     await this.open();
   }
 }

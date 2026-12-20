@@ -6,38 +6,29 @@
   <title>Phantom</title>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261129-v14" />
+  <link rel="stylesheet" href="/styles.css?v=20261220-v15" />
 </head>
-<body>
+<body class="not-connected">
 
 <div class="app">
 
-  <!-- ===== RAIL ===== -->
+  <!-- ===== RAIL (barre laterale gauche : Messages / Ajouter des groupes / Cles API) ===== -->
   <aside class="rail">
     <div class="rail-top">
       <div class="brand-tile" title="Phantom">
         <i data-icon="graphic_eq" data-size="22"></i>
       </div>
       <nav class="rail-nav" id="rail-nav">
-        <button class="rail-btn active" data-view="chats" title="Discussions">
+        <button class="rail-btn active" data-view="chats" title="Messages">
           <i data-icon="chat" data-size="22"></i>
         </button>
-        <button class="rail-btn" data-view="starred" title="Favoris">
-          <i data-icon="star_outline" data-size="22"></i>
+        <button class="rail-btn" data-view="add-groups" title="Ajouter des groupes">
+          <i data-icon="add" data-size="24"></i>
         </button>
-        <button class="rail-btn" data-view="archive" title="Archivees">
-          <i data-icon="archive" data-size="22"></i>
+        <button class="rail-btn" data-view="api" title="Clés API & IA">
+          <i data-icon="key" data-size="22"></i>
         </button>
       </nav>
-    </div>
-    <div class="rail-bottom">
-      <button class="rail-btn" id="btn-shortcuts" title="Raccourcis clavier">
-        <i data-icon="keyboard" data-size="22"></i>
-      </button>
-      <button class="rail-btn" id="btn-settings" title="Parametres">
-        <i data-icon="settings" data-size="22"></i>
-      </button>
-      <div id="me-avatar" class="me-avatar" title="Moi (stealth)">?</div>
     </div>
   </aside>
 
@@ -46,23 +37,11 @@
     <div class="sidebar-header">
       <div class="brand-wrap">
         <span class="brand-name">Phantom</span>
-        <span class="brand-pill">stealth</span>
-      </div>
-      <div class="sidebar-actions">
-        <button class="icon-btn" id="btn-new-chat" title="Nouvelle discussion"><i data-icon="edit_square"></i></button>
-        <button class="icon-btn" id="btn-sidebar-menu" title="Menu"><i data-icon="more_vert"></i></button>
       </div>
     </div>
     <div class="sidebar-search">
       <div class="search-field">
-        <i data-icon="search" data-size="18"></i>
         <input id="search" type="text" placeholder="Rechercher une conversation..." />
-      </div>
-      <div id="tabs" class="tabs">
-        <button class="tab active" data-filter="all">Tous</button>
-        <button class="tab" data-filter="dm">Contacts</button>
-        <button class="tab" data-filter="group">Groupes</button>
-        <button class="tab" data-filter="community">Communautes</button>
       </div>
     </div>
     <div id="chat-list" class="chat-list"></div>
@@ -72,34 +51,151 @@
   <main id="main" class="main">
 
     <div id="empty" class="empty">
-      <div class="empty-icon">
-        <i data-icon="forum" data-size="72"></i>
+      <div class="empty-illustration">
+        <svg width="320" height="200" viewBox="0 0 320 200" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="emptyGlow" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#00a884" stop-opacity="0.08"/>
+              <stop offset="100%" stop-color="#06cf9c" stop-opacity="0.02"/>
+            </linearGradient>
+          </defs>
+          <ellipse cx="160" cy="105" rx="150" ry="90" fill="url(#emptyGlow)"/>
+          <circle cx="160" cy="95" r="52" fill="none" stroke="#2a3942" stroke-width="1.5"/>
+          <path d="M160 70 L160 95 L178 108" stroke="#8696a0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          <circle cx="160" cy="95" r="3" fill="#8696a0"/>
+          <path d="M82 158 Q160 180 238 158" stroke="#2a3942" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+        </svg>
       </div>
-      <h2>Selectionnez une conversation</h2>
-      <p>Tes messages sont stockes en local. Ton correspondant ne voit ni les deux cocheres ni ton statut en ligne.</p>
-      <div class="empty-actions">
-        <button id="btn-backfill" class="btn-primary" type="button" title="Demande a WhatsApp de pousser l'historique le plus ancien dispo pour chaque chat">Rapatrier tout l'historique</button>
-        <div id="backfill-bar" class="backfill-bar hidden">
-          <div class="backfill-track"><div id="backfill-fill" class="backfill-fill"></div></div>
-          <div id="backfill-text" class="backfill-text">Preparation...</div>
+      <h2>Phantom pour Desktop</h2>
+      <p>Selectionne une conversation dans la liste de gauche pour la lire ici.</p>
+      <div class="empty-foot">
+        Chiffrement de bout en bout
+      </div>
+    </div>
+
+    <!-- ===== ONBOARDING (après connexion) : chargement -> choix -> popup ===== -->
+    <div id="onboarding" class="onboarding hidden">
+      <!-- 1. Loading le temps de récupérer communautés + groupes -->
+      <div id="ob-loading" class="ob-loading">
+        <div class="ob-brand"><i data-icon="graphic_eq" data-size="26"></i></div>
+        <div class="ob-spinner" aria-hidden="true"></div>
+        <h2>Connexion réussie !</h2>
+        <p>Récupération de tes communautés et de tes groupes...</p>
+      </div>
+
+      <!-- 2. Sélection des groupes / communautés -->
+      <div id="ob-select" class="ob-select hidden">
+        <header class="ob-head">
+          <button id="ob-back" class="icon-btn ob-back hidden" type="button" title="Retour au dashboard" aria-label="Retour"><i data-icon="arrow_back" data-size="20"></i></button>
+          <div class="ob-head-text">
+            <h2 id="ob-title">Que veux-tu suivre ?</h2>
+            <p id="ob-subtitle">Choisis les groupes et communautés dans lesquels Phantom doit travailler.</p>
+          </div>
+          <div class="ob-search">
+            <i data-icon="search" data-size="18"></i>
+            <input id="ob-search" type="text" placeholder="Rechercher..." autocomplete="off" />
+          </div>
+        </header>
+        <div id="ob-list" class="ob-list"></div>
+        <footer class="ob-foot">
+          <span id="ob-count" class="ob-count">0 sélectionné</span>
+          <button id="ob-continue" class="btn-primary ob-continue" type="button" disabled>Continuer</button>
+        </footer>
+      </div>
+
+      <!-- 3. Popup par conversation : historique complet ou maintenant -->
+      <div id="ob-modal" class="ob-modal hidden">
+        <div class="ob-modal-card">
+          <div id="ob-modal-step" class="ob-modal-step">1 / 1</div>
+          <h3 id="ob-modal-name">Conversation</h3>
+          <p class="ob-modal-q">Veux-tu récupérer l'historique complet de cette conversation ou commencer à logger à partir de maintenant ?</p>
+          <div class="ob-modal-actions">
+            <button id="ob-choice-full" class="ob-choice" type="button">
+              <span class="ob-choice-ico"><i data-icon="history" data-size="22"></i></span>
+              <span class="ob-choice-text">
+                <b>Historique complet</b>
+                <small>Phantom remonte tous les messages disponibles.</small>
+              </span>
+            </button>
+            <button id="ob-choice-now" class="ob-choice" type="button">
+              <span class="ob-choice-ico"><i data-icon="schedule" data-size="22"></i></span>
+              <span class="ob-choice-text">
+                <b>À partir de maintenant</b>
+                <small>Seuls les nouveaux messages seront enregistrés.</small>
+              </span>
+            </button>
+          </div>
+          <button id="ob-modal-cancel" class="btn-ghost ob-modal-cancel hidden" type="button">Annuler</button>
         </div>
-        <div class="empty-hint">Rapatrier interroge WhatsApp page par page (50 messages, ~1s entre deux). Le telephone decide combien pousser (il y a un plafond). Les messages anciens apparaissent dans chaque chat au fur et a mesure.</div>
+      </div>
+
+      <!-- 4. Popup configuration IA (endpoint, modèle, clé du fournisseur) -->
+      <div id="ob-ai" class="ob-modal hidden">
+        <div class="ob-modal-card ob-ai-card">
+          <div class="ob-modal-step">Configuration IA</div>
+          <h3>Connecte ton modèle d'IA</h3>
+          <p class="ob-modal-q">Les requêtes de résumé par groupe seront envoyées vers cet endpoint avec cette clé (OpenAI Responses, Chat Completions, etc.).
+            Une clé API Phantom est aussi dédiée à l'assistant IA.</p>
+          <div class="ob-ai-form">
+            <label class="ob-ai-field">
+              <span>Type d'API</span>
+              <select id="ob-ai-provider">
+                <option value="openai_responses">OpenAI — Responses API (/v1/responses)</option>
+                <option value="openai_chat">OpenAI — Chat Completions (/v1/chat/completions)</option>
+                <option value="anthropic">Anthropic — Messages API (/v1/messages)</option>
+                <option value="custom">Autre / personnalisé</option>
+              </select>
+            </label>
+            <label class="ob-ai-field">
+              <span>Endpoint de l'API</span>
+              <input id="ob-ai-endpoint" type="url" placeholder="https://api.openai.com/v1/responses" autocomplete="off" />
+            </label>
+            <label class="ob-ai-field">
+              <span>Modèle</span>
+              <input id="ob-ai-model" type="text" placeholder="gpt-4.1-mini" autocomplete="off" />
+            </label>
+            <label class="ob-ai-field">
+              <span>Clé API du fournisseur</span>
+              <input id="ob-ai-key" type="password" placeholder="sk-..." autocomplete="off" />
+            </label>
+          </div>
+          <div class="ob-ai-actions">
+            <button id="ob-ai-skip" class="btn-ghost" type="button">Plus tard</button>
+            <button id="ob-ai-save" class="btn-primary" type="button">Enregistrer et terminer</button>
+          </div>
+        </div>
       </div>
     </div>
 
     <div id="pair" class="pair hidden">
-      <h2>Lier Phantom a ton compte</h2>
-      <p>Ouvre WhatsApp sur ton telephone, Appareils lies, puis scanne le code.</p>
-      <div id="qr" class="qr-wrap"></div>
-      <div id="code" class="pair-code hidden"></div>
-      <div class="pair-actions">
-        <button id="btn-relink-qr" class="btn-primary" type="button">Re-lier (QR)</button>
-        <div class="pair-sep">ou</div>
-        <div class="pair-phone">
-          <input id="pair-phone" type="tel" inputmode="numeric" placeholder="229 97 42 65 40 (digits + indicatif)" autocomplete="off" />
-          <button id="btn-relink-phone" class="btn-ghost" type="button">Code par numero</button>
+      <div class="pair-card">
+        <header class="pair-head">
+          <div class="pair-logo"><i data-icon="graphic_eq" data-size="24"></i></div>
+          <h2>Lier Phantom à ton compte</h2>
+          <p>Choisis une méthode pour connecter ton WhatsApp.</p>
+        </header>
+
+        <div class="pair-grid">
+          <!-- GAUCHE : QR code -->
+          <section class="pair-col pair-col-qr">
+            <div class="pair-col-title"><span class="pair-step">1</span> Scanner le QR code</div>
+            <div id="qr" class="qr-wrap"></div>
+            <button id="btn-relink-qr" class="btn-primary pair-btn" type="button">Régénérer le QR</button>
+          </section>
+
+          <div class="pair-or"><span>OU</span></div>
+
+          <!-- DROITE : numéro de téléphone -->
+          <section class="pair-col pair-col-phone">
+            <div class="pair-col-title"><span class="pair-step">2</span> Utiliser ton numéro</div>
+            <p class="pair-sub">Entre ton numéro avec l'indicatif du pays : on te génère un code de couplage à saisir dans WhatsApp.</p>
+            <div class="pair-phone">
+              <input id="pair-phone" type="tel" inputmode="numeric" placeholder="Ex : 229 97 42 65 40" autocomplete="off" />
+              <button id="btn-relink-phone" class="btn-primary pair-btn" type="button">Recevoir le code</button>
+            </div>
+            <div id="code" class="pair-code hidden"></div>
+          </section>
         </div>
-        <div id="pair-hint" class="pair-hint">Si tu etais deja lie, re-lier efface la session locale et redemande un QR.</div>
       </div>
     </div>
 
@@ -114,8 +210,7 @@
           </div>
         </div>
         <div class="chat-head-right">
-          <button id="search-in-chat" class="icon-btn" title="Rechercher dans la discussion"><i data-icon="search"></i></button>
-          <button id="chat-menu" class="icon-btn" title="Plus"><i data-icon="more_vert"></i></button>
+          <button id="btn-summary" class="chat-summary-btn" type="button" title="Voir / lancer les résumés IA">Résumer</button>
           <!-- actions secondaires (rename / fetch-older) migrees dans le panel info droit -->
           <button id="fetch-older" class="hidden" aria-hidden="true"></button>
           <button id="rename" class="hidden" aria-hidden="true"></button>
@@ -140,6 +235,87 @@
         </button>
       </footer>
     </section>
+
+    <!-- ===== VUE RÉSUMÉS IA (par groupe) ===== -->
+    <section id="summary-view" class="chat summary-view hidden">
+      <header class="chat-head summary-headbar">
+        <div class="chat-head-left">
+          <button id="summary-back" class="icon-btn" type="button" title="Retour au chat" aria-label="Retour"><i data-icon="arrow_back" data-size="20"></i></button>
+          <div id="summary-avatar" class="chat-head-avatar"></div>
+          <div class="chat-head-text">
+            <div id="summary-chat-name" class="chat-head-name">Résumés IA</div>
+            <div id="summary-chat-sub" class="chat-head-jid"></div>
+          </div>
+        </div>
+        <div class="chat-head-right">
+          <button id="summary-run" class="btn-primary summary-run-btn" type="button">Résumer maintenant</button>
+        </div>
+      </header>
+      <div id="summary-status" class="summary-status hidden"></div>
+      <div class="summary-scroll">
+        <div id="summary-list" class="summary-list"></div>
+      </div>
+    </section>
+
+    <!-- ===== VUE CLÉS API ===== -->
+    <div id="api-view" class="api-view hidden">
+      <div class="api-cards">
+      <div class="api-card">
+        <header class="api-head">
+          <div class="api-head-ico"><i data-icon="smart_toy" data-size="22"></i></div>
+          <div class="api-head-text">
+            <h2>Configuration IA (clé + endpoint)</h2>
+            <p>Les requêtes de résumé par groupe sont envoyées vers cet endpoint avec cette clé — ex. OpenAI Responses API (<code>/v1/responses</code>) ou Chat Completions. L'IA lit ensuite Phantom avec une clé <code>X-API-Key</code> (« Assistant IA » ci-dessous).</p>
+          </div>
+        </header>
+        <div class="api-ai-form">
+          <label class="ob-ai-field">
+            <span>Type d'API</span>
+            <select id="api-ai-provider">
+              <option value="openai_responses">OpenAI — Responses API (/v1/responses)</option>
+              <option value="openai_chat">OpenAI — Chat Completions (/v1/chat/completions)</option>
+              <option value="anthropic">Anthropic — Messages API (/v1/messages)</option>
+              <option value="custom">Autre / personnalisé</option>
+            </select>
+          </label>
+          <label class="ob-ai-field">
+            <span>Endpoint de l'API</span>
+            <input id="api-ai-endpoint" type="url" placeholder="https://api.openai.com/v1/responses" autocomplete="off" />
+          </label>
+          <label class="ob-ai-field">
+            <span>Modèle</span>
+            <input id="api-ai-model" type="text" placeholder="gpt-4.1-mini" autocomplete="off" />
+          </label>
+          <label class="ob-ai-field">
+            <span>Clé API du fournisseur</span>
+            <input id="api-ai-key" type="password" placeholder="sk-..." autocomplete="off" />
+          </label>
+        </div>
+        <div class="api-ai-actions">
+          <button id="api-ai-save" class="btn-primary" type="button">Enregistrer la configuration</button>
+          <span id="api-ai-status" class="api-ai-status"></span>
+        </div>
+      </div>
+      <div class="api-card">
+        <header class="api-head">
+          <div class="api-head-ico"><i data-icon="key" data-size="22"></i></div>
+          <div class="api-head-text">
+            <h2>Clés API Phantom</h2>
+            <p>Clés internes que l'IA (Assistant IA) et tes scripts utilisent pour lire Phantom via <code>X-API-Key</code>.</p>
+          </div>
+        </header>
+        <div class="api-create">
+          <input id="api-key-name" type="text" placeholder="Nom de la clé (ex : Assistant IA)" autocomplete="off" />
+          <button id="api-key-create" class="btn-primary api-create-btn" type="button">Générer une clé</button>
+        </div>
+        <div id="api-key-list" class="api-key-list"></div>
+        <div class="api-doc">
+          <div class="api-doc-title">Utilisation</div>
+          <code>curl -H "X-API-Key: &lt;TA_CLE&gt;" http://localhost:3300/api/chats?watched=1</code>
+        </div>
+      </div>
+      </div>
+    </div>
   </main>
 
   <!-- ===== RIGHT INFO PANEL (contact / group) ===== -->
@@ -167,13 +343,14 @@
   </div>
 </div>
 
-<!-- Floating stealth pill -->
+<!-- Floating stealth pill
 <div id="status-pill" class="status-pill hidden">
   <span id="status-dot" class="status-dot"></span>
   <span id="status-text" class="status-text">Stealth</span>
 </div>
+-->
 
-<script src="/icons.js?v=20261129-v5"></script>
-<script src="/app.js?v=20261129-v14"></script>
+<script src="/icons.js?v=20261220-v15"></script>
+<script src="/app.js?v=20261220-v15"></script>
 </body>
 </html>

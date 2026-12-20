@@ -3,6 +3,10 @@
 
 (function () {
   const P = {
+    add:
+      '<path d="M12 5v14"/><path d="M5 12h14"/>',
+    key:
+      '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 20 3"/><path d="M15.5 7.5l3 3"/><path d="M18.5 4.5l2 2"/>',
     archive:
       '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
     arrow_back:
@@ -67,6 +71,10 @@
       '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     arrow_downward:
       '<path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/>',
+    history:
+      '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/>',
+    smart_toy:
+      '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V5"/><circle cx="12" cy="3.5" r="1"/><circle cx="9" cy="14" r="1.2" fill="currentColor"/><circle cx="15" cy="14" r="1.2" fill="currentColor"/><path d="M9 17h6"/>',
   };
 
   function svg(name, size) {

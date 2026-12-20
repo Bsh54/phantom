@@ -47,15 +47,45 @@ export function saveAuth(username: string, password: string): AuthRecord {
   return rec;
 }
 
-// In-memory session store. Fine for a single-user bot deployed on one VPS.
-// On restart: all sessions dropped -> user re-logs in once. Acceptable.
+// Disk-backed session store. A systemd restart no longer invalidates a live
+// browser session: sessions.json is loaded at boot and rewritten on every
+// mutation. Expired entries are pruned lazily on access.
 export const SESSION_COOKIE = 'phantom_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const sessions = new Map<string, { username: string; expiresAt: number }>();
+const SESSIONS_FILE = path.resolve(__dirname, '..', 'data', 'sessions.json');
+
+interface SessionRec { username: string; expiresAt: number }
+const sessions = new Map<string, SessionRec>();
+
+function loadSessions(): void {
+  if (!fs.existsSync(SESSIONS_FILE)) return;
+  try {
+    const raw = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8')) as Record<string, SessionRec>;
+    const now = Date.now();
+    for (const [id, rec] of Object.entries(raw)) {
+      if (rec && typeof rec.username === 'string' && typeof rec.expiresAt === 'number' && rec.expiresAt > now) {
+        sessions.set(id, rec);
+      }
+    }
+  } catch { /* corrupt file: start empty */ }
+}
+
+function saveSessions(): void {
+  try {
+    fs.mkdirSync(path.dirname(SESSIONS_FILE), { recursive: true });
+    const obj: Record<string, SessionRec> = {};
+    for (const [id, rec] of sessions.entries()) obj[id] = rec;
+    fs.writeFileSync(SESSIONS_FILE, JSON.stringify(obj));
+    try { fs.chmodSync(SESSIONS_FILE, 0o600); } catch { /* Windows */ }
+  } catch { /* disk full / perm issue: tolerate; session still valid in RAM */ }
+}
+
+loadSessions();
 
 export function createSession(username: string): string {
   const id = crypto.randomBytes(32).toString('hex');
   sessions.set(id, { username, expiresAt: Date.now() + SESSION_TTL_MS });
+  saveSessions();
   return id;
 }
 
@@ -65,13 +95,14 @@ export function verifySession(id: string | undefined): string | null {
   if (!s) return null;
   if (s.expiresAt < Date.now()) {
     sessions.delete(id);
+    saveSessions();
     return null;
   }
   return s.username;
 }
 
 export function deleteSession(id: string): void {
-  sessions.delete(id);
+  if (sessions.delete(id)) saveSessions();
 }
 
 export function parseCookies(header: string | undefined): Record<string, string> {

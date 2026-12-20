@@ -8,3 +8,10 @@ data/messages.db-shm
 data/logs/
 .env
 .env.local
+
+data/wa-session.bak*/
+data/avatars/
+data/auth.json
+data/sessions.json
+*.log
+Screenshot *.png
